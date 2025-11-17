@@ -1,7 +1,7 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { useForm, type SubmitHandler } from "react-hook-form";
-import { useNavigate } from "react-router-dom";
-import { useAppDispatch } from "../hooks/useAppSelector";
+import { useNavigate, useLocation } from "react-router-dom";
+import { useAppDispatch, useAppSelector } from "../hooks/useAppSelector";
 import { login } from "../features/auth/authSlice";
 import {
   TextField,
@@ -9,6 +9,7 @@ import {
   Card,
   CardContent,
   Typography,
+  Alert,
 } from "@mui/material";
 import toast, { Toaster } from "react-hot-toast";
 
@@ -20,20 +21,34 @@ interface LoginForm {
 const Login: React.FC = () => {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
+  const location = useLocation();
+
   const {
     register,
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm<LoginForm>();
 
+  const { isAuthenticated, error, loading } = useAppSelector(
+    (state) => state.auth
+  );
+
+  const from =
+    (location.state as { from?: { pathname: string } })?.from?.pathname ||
+    "/review-news";
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      navigate(from, { replace: true });
+    }
+  }, [isAuthenticated, navigate, from]);
+
   const onSubmit: SubmitHandler<LoginForm> = async (data) => {
     try {
       await dispatch(login(data)).unwrap();
       toast.success("Login successful!");
-      navigate("/post-news");
-    } catch (error: unknown) {
-      console.error("Login error:", error);
-      toast.error("Login failed. Please check your credentials.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Login failed");
     }
   };
 
@@ -43,7 +58,7 @@ const Login: React.FC = () => {
       <Card className="w-full max-w-md backdrop-blur-xl bg-white/80 shadow-2xl rounded-[28px]">
         <CardContent className="px-10 py-10">
           <div className="flex items-center gap-3 mb-10">
-            <div className="bg-blue-600 text-white text-xl font-bold rounded-xl w-12 h-12 flex items-center justify-center shadow-lg">
+            <div className="bg-blue-700 text-white text-xl font-bold rounded-xl w-12 h-12 flex items-center justify-center shadow-lg">
               🔑
             </div>
             <div>
@@ -55,6 +70,12 @@ const Login: React.FC = () => {
               </p>
             </div>
           </div>
+
+          {error && (
+            <Alert severity="error" className="mb-4">
+              {error}
+            </Alert>
+          )}
 
           <form
             onSubmit={handleSubmit(onSubmit)}
@@ -68,6 +89,7 @@ const Login: React.FC = () => {
                 aria-label="Email address"
                 placeholder="Enter your email"
                 type="email"
+                autoComplete="email"
                 fullWidth
                 variant="outlined"
                 error={!!errors.email}
@@ -101,6 +123,7 @@ const Login: React.FC = () => {
                 aria-label="Password"
                 placeholder="Enter your password"
                 type="password"
+                autoComplete="current-password"
                 fullWidth
                 variant="outlined"
                 error={!!errors.password}
@@ -130,17 +153,19 @@ const Login: React.FC = () => {
               type="submit"
               fullWidth
               variant="contained"
-              disabled={isSubmitting}
+              disabled={isSubmitting || loading}
               sx={{
                 py: 1.5,
                 fontSize: "1rem",
                 fontWeight: "600",
                 borderRadius: "12px",
                 background: "linear-gradient(to right, #5E50EE, #7A5FFF)",
+                color: "#fff",
+                "&.Mui-disabled": { color: "#fff", opacity: 0.8 },
                 "&:hover": { filter: "brightness(1.1)" },
               }}
             >
-              {isSubmitting ? "Logging in..." : "Login"}
+              {isSubmitting || loading ? "Logging in..." : "Login"}
             </Button>
           </form>
         </CardContent>

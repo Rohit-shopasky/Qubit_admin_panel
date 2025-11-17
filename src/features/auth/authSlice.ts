@@ -1,5 +1,7 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import { loginUser } from "./authService";
+import type { LoginCredentials, LoginResponse } from "./authService";
+import axios from "axios";
 
 interface AuthState {
   isAuthenticated: boolean;
@@ -8,21 +10,29 @@ interface AuthState {
   error: string | null;
 }
 
+const isTokenValid = (token: string | null): boolean => {
+  if (!token) return false;
+  try {
+    const payload = JSON.parse(atob(token.split(".")[1]));
+    return payload.exp ? payload.exp * 1000 > Date.now() : false;
+  } catch {
+    return false;
+  }
+};
+
+const token = localStorage.getItem("authToken");
+const validToken = isTokenValid(token) ? token : null;
+
+if (token && !validToken) {
+  localStorage.removeItem("authToken");
+}
+
 const initialState: AuthState = {
-  isAuthenticated: !!localStorage.getItem("authToken"),
+  isAuthenticated: !!validToken,
   token: localStorage.getItem("authToken"),
   loading: false,
   error: null,
 };
-
-interface LoginCredentials {
-  email: string;
-  password: string;
-}
-
-interface LoginResponse {
-  token: string;
-}
 
 export const login = createAsyncThunk<
   LoginResponse,
@@ -33,6 +43,10 @@ export const login = createAsyncThunk<
     const response = await loginUser(credentials);
     return response;
   } catch (error: unknown) {
+    if (axios.isAxiosError(error) && error.response?.data?.message) {
+      return rejectWithValue(error.response.data.message);
+    }
+
     return rejectWithValue(
       error instanceof Error ? error.message : "Login failed"
     );
@@ -48,6 +62,9 @@ const authSlice = createSlice({
       state.token = null;
       state.error = null;
       localStorage.removeItem("authToken");
+    },
+    clearError(state) {
+      state.error = null;
     },
   },
   extraReducers: (builder) => {
@@ -69,5 +86,5 @@ const authSlice = createSlice({
   },
 });
 
-export const { logout } = authSlice.actions;
+export const { logout, clearError } = authSlice.actions;
 export default authSlice.reducer;

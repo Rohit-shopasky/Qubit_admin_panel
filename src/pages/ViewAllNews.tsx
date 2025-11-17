@@ -1,6 +1,4 @@
 import React, { useEffect, useState, useMemo } from "react";
-import { useAppDispatch, useAppSelector } from "../hooks/useAppSelector";
-import { fetchNewsThunk, deleteNewsThunk } from "../features/news/newsSlice";
 import {
   Card,
   CardContent,
@@ -11,7 +9,6 @@ import {
   TableContainer,
   TableHead,
   TableRow,
-  CircularProgress,
   Paper,
   Pagination,
   IconButton,
@@ -20,285 +17,592 @@ import {
   Button,
   Chip,
   Box,
+  Skeleton,
+  Fade,
+  Zoom,
+  alpha,
 } from "@mui/material";
 import {
   Edit,
-  Delete,
   Refresh,
   Search,
   Newspaper,
   Link as LinkIcon,
   Image as ImageIcon,
+  TrendingUp,
 } from "@mui/icons-material";
 import toast, { Toaster } from "react-hot-toast";
 import { Link } from "react-router-dom";
+import type { NewsItem } from "../types/news";
+
+const API_URL = import.meta.env.VITE_GET_POSTED_NEWS_API_URL;
+const DELETE_API = import.meta.env.VITE_DELETE_NEWS_API_URL;
 
 const ViewAllNews: React.FC = () => {
-  const dispatch = useAppDispatch();
-  const { newsItems, loading } = useAppSelector((state) => state.news);
-  const token = useAppSelector((state) => state.auth.token);
-
+  const [newsItems, setNewsItems] = useState<NewsItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [searchTerm, setSearchTerm] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
   const itemsPerPage = 10;
 
-  useEffect(() => {
-    if (token) {
-      dispatch(fetchNewsThunk(token));
+  const fetchNews = async () => {
+    setLoading(true);
+    setError(null);
+
+    try {
+      const token = localStorage.getItem("authToken");
+
+      const res = await fetch(API_URL, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+      if (!res.ok) {
+        const txt = await res.text();
+        throw new Error(`HTTP ${res.status}: ${txt}`);
+      }
+
+      const json = await res.json();
+      const items: NewsItem[] = Array.isArray(json.data) ? json.data : [];
+
+      setNewsItems(items);
+      toast.success(`Loaded ${items.length} articles`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed";
+      setError(msg);
+      toast.error(msg);
+      setNewsItems([]);
+    } finally {
+      setLoading(false);
     }
-  }, [dispatch, token]);
+  };
+
+  const handleDelete = async (id: number) => {
+    if (!confirm("Are you sure you want to delete this news item?")) return;
+
+    try {
+      const token = localStorage.getItem("authToken");
+
+      const res = await fetch(`${DELETE_API}/${id}`, {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+      if (!res.ok) {
+        const txt = await res.text();
+        throw new Error(`HTTP ${res.status}: ${txt}`);
+      }
+
+      toast.success("News deleted successfully");
+
+      setNewsItems((prev) => prev.filter((n) => n.id !== id));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Delete failed";
+      toast.error(message);
+    }
+  };
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    await fetchNews();
+    setTimeout(() => setRefreshing(false), 600);
+  };
+
+  useEffect(() => {
+    fetchNews();
+  }, []);
 
   const filteredNews = useMemo(() => {
-    return newsItems.filter((item) => {
-      const search = searchTerm.toLowerCase();
-      return (
-        item.title?.toLowerCase().includes(search) ||
-        item.summary?.toLowerCase().includes(search) ||
-        item.category?.toLowerCase().includes(search) ||
-        item.publisherName?.toLowerCase().includes(search)
-      );
-    });
+    const s = searchTerm.toLowerCase();
+    return newsItems.filter(
+      (i) =>
+        i.title?.toLowerCase().includes(s) ||
+        i.summary?.toLowerCase().includes(s) ||
+        i.category?.toLowerCase().includes(s) ||
+        i.publisherName?.toLowerCase().includes(s) ||
+        i.id?.toString().toLowerCase().includes(s)
+    );
   }, [newsItems, searchTerm]);
 
   const paginatedNews = useMemo(() => {
     const start = (page - 1) * itemsPerPage;
     return filteredNews.slice(start, start + itemsPerPage);
-  }, [filteredNews, page, itemsPerPage]);
+  }, [filteredNews, page]);
 
   const totalPages = Math.ceil(filteredNews.length / itemsPerPage);
 
-  const handleRefresh = () => {
-    dispatch(fetchNewsThunk(token!));
-    toast.success("Refreshed!");
-  };
+  const LoadingRow = () => (
+    <TableRow>
+      {Array(12)
+        .fill(0)
+        .map((_, i) => (
+          <TableCell key={i}>
+            <Skeleton variant="text" width="80%" height={32} />
+          </TableCell>
+        ))}
+      <TableCell>
+        <Skeleton variant="circular" width={32} height={32} />
+      </TableCell>
+    </TableRow>
+  );
 
-  const handleDelete = async (srNo: number) => {
-    if (!window.confirm("Delete this news article?")) return;
-    try {
-      await dispatch(deleteNewsThunk({ srNo, token: token! })).unwrap();
-      toast.success("Deleted!");
-    } catch {
-      toast.error("Failed to delete.");
-    }
-  };
+  const DarkTableHead = () => (
+    <TableHead>
+      <TableRow
+        sx={{
+          background: "linear-gradient(135deg, #1e293b 0%, #4c1d95 100%)",
+          position: "sticky",
+          top: 0,
+          zIndex: 10,
+          "& th": {
+            backgroundColor: "transparent !important",
+            color: "#ffffff",
+            fontWeight: 700,
+            textTransform: "uppercase",
+            letterSpacing: "0.05em",
+            fontSize: "0.75rem",
+            py: 2,
+            borderBottom: "1px solid rgba(255,255,255,0.1)",
+          },
+        }}
+      >
+        {[
+          "Title",
+          "Summary",
+          "Source",
+          "Image",
+          "Category",
+          "Sub-Category",
+          "Type",
+          "Publisher",
+          "Date",
+          "Score",
+          "ID",
+          "Actions",
+        ].map((h) => (
+          <TableCell key={h}>{h}</TableCell>
+        ))}
+      </TableRow>
+    </TableHead>
+  );
 
-  if (loading) {
+  if (loading && !refreshing) {
     return (
-      <div className="flex justify-center items-center min-h-screen bg-gradient-to-br from-blue-50 via-purple-50 to-pink-50">
-        <CircularProgress size={60} thickness={5} />
+      <div className="min-h-screen bg-gradient-to-br from-slate-50 via-indigo-50 to-purple-50 flex items-center justify-center p-4">
+        <Card className="w-full max-w-7xl bg-white shadow-2xl rounded-3xl overflow-hidden">
+          <CardContent className="p-8">
+            <div className="flex items-center gap-4 mb-8">
+              <Skeleton variant="circular" width={56} height={56} />
+              <div>
+                <Skeleton variant="text" width={200} height={40} />
+                <Skeleton variant="text" width={300} height={24} />
+              </div>
+            </div>
+            <TableContainer
+              component={Paper}
+              elevation={0}
+              className="rounded-2xl"
+            >
+              <Table stickyHeader>
+                <DarkTableHead />
+                <TableBody>
+                  {Array(5)
+                    .fill(0)
+                    .map((_, i) => (
+                      <LoadingRow key={i} />
+                    ))}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-slate-50 via-indigo-50 to-purple-50 flex items-center justify-center p-4">
+        <Zoom in>
+          <Card className="max-w-lg w-full bg-white shadow-2xl rounded-3xl p-8 text-center border border-red-100">
+            <div className="w-20 h-20 mx-auto mb-6 bg-red-100 rounded-full flex items-center justify-center">
+              <TrendingUp className="w-10 h-10 text-red-600 rotate-180" />
+            </div>
+            <Typography variant="h5" className="font-bold text-gray-800 mb-2">
+              Connection Failed
+            </Typography>
+            <Typography
+              variant="body2"
+              className="text-gray-600 mb-6 break-all"
+            >
+              {error}
+            </Typography>
+            <Button
+              variant="contained"
+              onClick={handleRefresh}
+              startIcon={<Refresh />}
+              size="large"
+              sx={{
+                borderRadius: "16px",
+                textTransform: "none",
+                fontWeight: 600,
+                px: 4,
+                background: "linear-gradient(to right, #ef4444, #dc2626)",
+                boxShadow: "0 8px 20px rgba(239, 68, 68, 0.3)",
+                "&:hover": {
+                  transform: "translateY(-2px)",
+                  boxShadow: "0 12px 24px rgba(239, 68, 68, 0.4)",
+                },
+              }}
+            >
+              Try Again
+            </Button>
+          </Card>
+        </Zoom>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 via-purple-50 to-pink-50 py-8 px-4">
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-indigo-50 to-purple-50 py-8 px-4 md:px-6 lg:px-8">
       <Toaster position="top-center" />
+      <Fade in timeout={600}>
+        <Card className="max-w-7xl mx-auto bg-white shadow-2xl rounded-3xl overflow-hidden">
+          <CardContent className="p-6 md:p-8 lg:p-10 space-y-8">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-4">
+                <div className="p-3 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-2xl shadow-xl transform hover:scale-110 transition-transform duration-300">
+                  <Newspaper className="w-8 h-8 text-white" />
+                </div>
+                <div>
+                  <h1 className="text-3xl md:text-4xl font-bold bg-gradient-to-r from-gray-800 to-gray-600 bg-clip-text text-transparent">
+                    News Dashboard
+                  </h1>
+                  <p className="text-sm text-gray-600 mt-1">
+                    {filteredNews.length} articles • Page {page} of{" "}
+                    {totalPages || 1}
+                  </p>
+                </div>
+              </div>
 
-      {/* MAIN CARD */}
-      <Card className="max-w-7xl mx-auto bg-white/95 backdrop-blur-xl shadow-2xl rounded-3xl overflow-hidden">
-        <CardContent className="p-6 md:p-8 space-y-6">
-          {/* HEADER */}
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="p-2 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-xl shadow-lg">
-                <Newspaper className="w-7 h-7 text-white" />
-              </div>
-              <div>
-                <h1 className="text-2xl md:text-3xl font-bold text-gray-900">
-                  All News
-                </h1>
-                <p className="text-sm text-gray-600">
-                  {filteredNews.length} total articles • {filteredNews.length}{" "}
-                  filtered • Page {page} of {totalPages || 1}
-                </p>
-              </div>
+              <Button
+                variant="contained"
+                startIcon={
+                  <Refresh className={refreshing ? "animate-spin" : ""} />
+                }
+                onClick={handleRefresh}
+                disabled={refreshing}
+                sx={{
+                  borderRadius: "16px",
+                  textTransform: "none",
+                  fontWeight: 600,
+                  px: 4,
+                  py: 1.5,
+                  background: "linear-gradient(to right, #0f172a, #312e81)",
+                  boxShadow: "0 8px 20px rgba(99, 102, 241, 0.3)",
+                  color: refreshing ? "white !important" : "#f1f5f9 !important",
+                  "&:hover": {
+                    transform: "translateY(-2px)",
+                    boxShadow: "0 12px 28px rgba(99, 102, 241, 0.4)",
+                  },
+                  transition: "all 0.3s ease",
+                }}
+              >
+                {refreshing ? "Refreshing..." : "Refresh"}
+              </Button>
             </div>
-            <Button
-              variant="contained"
-              startIcon={<Refresh />}
-              onClick={handleRefresh}
-              className="bg-gradient-to-r from-indigo-500 to-purple-600 text-white font-medium"
-              sx={{ borderRadius: "12px", textTransform: "none" }}
-            >
-              Refresh
-            </Button>
-          </div>
 
-          {/* SEARCH BAR */}
-          <div className="flex gap-3 items-center">
-            <div className="flex-1 relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
+            <div className="relative group">
+              <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 w-6 h-6 group-focus-within:text-indigo-600 transition-colors" />
               <InputBase
-                placeholder="Search by title, summary, category, or publisher..."
+                placeholder="Search titles, summaries, categories, publishers, id..."
                 value={searchTerm}
                 onChange={(e) => {
                   setSearchTerm(e.target.value);
                   setPage(1);
                 }}
-                className="w-full pl-10 pr-4 py-3 bg-gray-50 rounded-xl border border-gray-200 focus:border-indigo-500 transition-colors"
+                className="w-full pl-12 pr-5 py-4 bg-gray-50 rounded-2xl border border-gray-200 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100 transition-all duration-300 font-medium text-gray-800 placeholder-gray-500"
+                sx={{
+                  "& .MuiInputBase-input": {
+                    "&::placeholder": { opacity: 0.7, fontWeight: 500 },
+                  },
+                }}
               />
+              {searchTerm && (
+                <IconButton
+                  onClick={() => {
+                    setSearchTerm("");
+                    setPage(1);
+                  }}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-red-500"
+                >
+                  <svg
+                    className="w-5 h-5"
+                    fill="currentColor"
+                    viewBox="0 0 20 20"
+                  >
+                    <path
+                      fillRule="evenodd"
+                      d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z"
+                      clipRule="evenodd"
+                    />
+                  </svg>
+                </IconButton>
+              )}
             </div>
-          </div>
 
-          {/* TABLE */}
-          <div className="overflow-x-auto">
-            <TableContainer
-              component={Paper}
-              elevation={0}
-              className="rounded-xl"
-            >
-              <Table stickyHeader>
-                <TableHead>
-                  <TableRow className="bg-gradient-to-r from-indigo-50 to-purple-50">
-                    {[
-                      "Title",
-                      "Summary",
-                      "Source",
-                      "Image Link",
-                      "Category",
-                      "Sub-Category",
-                      "Type of News",
-                      "Publisher Name",
-                      "Date of News",
-                      "Scoring",
-                      "Sr. No",
-                    ].map((header) => (
-                      <TableCell
-                        key={header}
-                        className="font-semibold text-gray-700"
+            <div className="overflow-hidden rounded-2xl border border-gray-100 bg-white">
+              <TableContainer
+                component={Paper}
+                elevation={0}
+                className="max-h-[600px] overflow-auto"
+              >
+                <Table stickyHeader>
+                  <DarkTableHead />
+                  <TableBody>
+                    {paginatedNews.map((n, idx) => (
+                      <Fade
+                        in
+                        key={n.id}
+                        timeout={300}
+                        style={{ transitionDelay: `${idx * 50}ms` }}
                       >
-                        {header}
-                      </TableCell>
-                    ))}
-                    <TableCell className="text-center font-semibold">
-                      Actions
-                    </TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {paginatedNews.map((news) => (
-                    <TableRow
-                      key={news.srNo}
-                      className="<TableRow key={news.id || news.srNo || Math.random()}>
-    hover:bg-gray-50 transition-colors"
-                    >
-                      <TableCell className="font-medium">
-                        {news.title}
-                      </TableCell>
-                      <TableCell className="max-w-xs truncate">
-                        {news.summary}
-                      </TableCell>
-                      <TableCell>
-                        <a
-                          href={news.source}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-blue-600 hover:underline flex items-center gap-1"
+                        <TableRow
+                          className="hover:bg-gray-50 transition-all duration-300 border-b border-gray-100"
+                          sx={{
+                            "&:last-child td, &:last-child th": { border: 0 },
+                          }}
                         >
-                          <LinkIcon className="w-4 h-4" /> View Source
-                        </a>
-                      </TableCell>
-                      <TableCell>
-                        {news.imageLink ? (
-                          <a
-                            href={news.imageLink}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-blue-600 hover:underline flex items-center gap-1"
-                          >
-                            <ImageIcon className="w-4 h-4" /> View Image
-                          </a>
-                        ) : (
-                          "-"
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <Chip
-                          label={news.category}
-                          size="small"
-                          className="bg-blue-100 text-blue-800"
-                        />
-                      </TableCell>
-                      <TableCell>
-                        <Chip
-                          label={news.subCategory}
-                          size="small"
-                          className="bg-teal-100 text-teal-800"
-                        />
-                      </TableCell>
-                      <TableCell>
-                        <Chip
-                          label={news.typeOfNews}
-                          size="small"
-                          className="bg-yellow-100 text-yellow-800"
-                        />
-                      </TableCell>
-                      <TableCell>{news.publisherName}</TableCell>
-                      <TableCell>
-                        {new Date(news.dateOfNews).toLocaleDateString("en-US", {
-                          year: "numeric",
-                          month: "short",
-                          day: "numeric",
-                        })}
-                      </TableCell>
-                      <TableCell>
-                        <Chip
-                          label={news.scoring}
-                          size="small"
-                          className="bg-green-100 text-green-800 font-medium"
-                        />
-                      </TableCell>
-                      <TableCell>#{news.srNo}</TableCell>
-                      <TableCell>
-                        <Box className="flex justify-center gap-1">
-                          <Tooltip title="Edit">
-                            <IconButton
-                              component={Link}
-                              to={`/edit-news/${news.srNo}`}
+                          <TableCell className="font-medium text-gray-900 max-w-xs truncate">
+                            <Tooltip title={n.title} placement="top">
+                              <span>{n.title}</span>
+                            </Tooltip>
+                          </TableCell>
+                          <TableCell className="text-gray-600 max-w-xs truncate">
+                            {n.summary || "—"}
+                          </TableCell>
+                          <TableCell>
+                            {n.source ? (
+                              <a
+                                href={n.source}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-indigo-600 hover:text-indigo-800 font-medium transition-colors"
+                              >
+                                <LinkIcon className="w-4 h-4" /> Open
+                              </a>
+                            ) : (
+                              "—"
+                            )}
+                          </TableCell>
+                          <TableCell>
+                            {n.imageLink ? (
+                              <a
+                                href={n.imageLink}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-purple-600 hover:text-purple-800 font-medium transition-colors"
+                              >
+                                <ImageIcon className="w-4 h-4" /> View
+                              </a>
+                            ) : (
+                              "—"
+                            )}
+                          </TableCell>
+                          <TableCell>
+                            <Chip
+                              label={n.category}
                               size="small"
-                              color="primary"
-                            >
-                              <Edit fontSize="small" />
-                            </IconButton>
-                          </Tooltip>
-                          <Tooltip title="Delete">
-                            <IconButton
-                              onClick={() => handleDelete(news.srNo)}
+                              sx={{
+                                background:
+                                  "linear-gradient(to right, #3b82f6, #8b5cf6)",
+                                color: "white",
+                                fontWeight: 600,
+                                borderRadius: "8px",
+                              }}
+                            />
+                          </TableCell>
+                          <TableCell>
+                            <Chip
+                              label={n.subCategory || "—"}
                               size="small"
-                              color="error"
-                            >
-                              <Delete fontSize="small" />
-                            </IconButton>
-                          </Tooltip>
-                        </Box>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </TableContainer>
-          </div>
+                              sx={{
+                                backgroundColor: alpha("#14b8a6", 0.15),
+                                color: "#0f766e",
+                                fontWeight: 500,
+                              }}
+                            />
+                          </TableCell>
+                          <TableCell>
+                            <Chip
+                              label={n.typeOfNews || "—"}
+                              size="small"
+                              sx={{
+                                backgroundColor: alpha("#f59e0b", 0.15),
+                                color: "#d97706",
+                                fontWeight: 500,
+                              }}
+                            />
+                          </TableCell>
+                          <TableCell className="text-gray-700">
+                            {n.publisherName || "—"}
+                          </TableCell>
+                          <TableCell className="text-gray-700">
+                            {n.dateOfNews
+                              ? new Date(n.dateOfNews).toLocaleDateString(
+                                  "en-US",
+                                  {
+                                    month: "short",
+                                    day: "numeric",
+                                    year: "numeric",
+                                  }
+                                )
+                              : "—"}
+                          </TableCell>
+                          <TableCell>
+                            <Chip
+                              label={n.scoring}
+                              size="small"
+                              sx={{
+                                backgroundColor: alpha("#10b981", 0.15),
+                                color: "#059669",
+                                fontWeight: 600,
+                              }}
+                            />
+                          </TableCell>
+                          <TableCell className="text-xs font-mono text-gray-500">
+                            {n.id}
+                          </TableCell>
+                          <TableCell>
+                            <Box className="flex justify-center">
+                              <Tooltip title="Edit News" placement="left">
+                                <IconButton
+                                  component={Link}
+                                  to="/post-news"
+                                  state={{ item: n }}
+                                  size="small"
+                                  sx={{
+                                    backgroundColor: alpha("#6366f1", 0.1),
+                                    color: "#4f46e5",
+                                    "&:hover": {
+                                      backgroundColor: alpha("#6366f1", 0.2),
+                                      transform: "scale(1.1)",
+                                    },
+                                    transition: "all 0.2s ease",
+                                  }}
+                                >
+                                  <Edit fontSize="small" />
+                                </IconButton>
+                              </Tooltip>
 
-          <div className="flex flex-col sm:flex-row justify-between items-center gap-4 mt-6">
-            <Typography variant="body2" className="text-gray-600">
-              {filteredNews.length} total articles • Page {page} of{" "}
-              {totalPages || 1}
-            </Typography>
-            <Pagination
-              count={totalPages}
-              page={page}
-              onChange={(_, v) => setPage(v)}
-              color="primary"
-              size="large"
-              showFirstButton
-              showLastButton
-            />
-            <Typography variant="body2" className="text-gray-600">
-              10 items per page
-            </Typography>
-          </div>
-        </CardContent>
-      </Card>
+                              <Tooltip title="Delete News" placement="left">
+                                <IconButton
+                                  onClick={() => handleDelete(n.id)}
+                                  size="small"
+                                  sx={{
+                                    backgroundColor: alpha("#ef4444", 0.15),
+                                    color: "#dc2626",
+                                    "&:hover": {
+                                      backgroundColor: alpha("#ef4444", 0.25),
+                                      transform: "scale(1.1)",
+                                    },
+                                    transition: "all 0.2s ease",
+                                    ml: 1,
+                                  }}
+                                >
+                                  <svg
+                                    xmlns="http://www.w3.org/2000/svg"
+                                    fill="none"
+                                    viewBox="0 0 24 24"
+                                    strokeWidth={2}
+                                    stroke="currentColor"
+                                    className="w-4 h-4"
+                                  >
+                                    <path
+                                      strokeLinecap="round"
+                                      strokeLinejoin="round"
+                                      d="M6 18L18 6M6 6l12 12"
+                                    />
+                                  </svg>
+                                </IconButton>
+                              </Tooltip>
+                            </Box>
+                          </TableCell>
+                        </TableRow>
+                      </Fade>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </div>
+
+            {filteredNews.length === 0 ? (
+              <div className="text-center py-12">
+                <Newspaper className="w-16 h-16 mx-auto text-gray-300 mb-4" />
+                <Typography variant="h6" className="text-gray-500">
+                  No articles found
+                </Typography>
+                <Typography variant="body2" className="text-gray-400 mt-2">
+                  Try adjusting your search or refresh the list.
+                </Typography>
+              </div>
+            ) : (
+              <div className="flex flex-col sm:flex-row justify-between items-center gap-4 mt-8">
+                <Typography
+                  variant="body2"
+                  className="text-gray-600 font-medium"
+                >
+                  Showing {(page - 1) * itemsPerPage + 1}–
+                  {Math.min(page * itemsPerPage, filteredNews.length)} of{" "}
+                  {filteredNews.length} articles
+                </Typography>
+
+                <Pagination
+                  count={totalPages}
+                  page={page}
+                  onChange={(_, v) => setPage(v)}
+                  size="large"
+                  showFirstButton
+                  showLastButton
+                  sx={{
+                    "& .MuiPaginationItem-root": {
+                      borderRadius: "12px",
+                      fontWeight: 600,
+                      margin: "0 4px",
+                      color: "#1e1e1e",
+                      backgroundColor: "transparent",
+                      transition: "all 0.25s ease",
+                      "&:hover": {
+                        backgroundColor: "#1f2937",
+                        color: "white",
+                        boxShadow: "0 2px 8px rgba(0,0,0,0.3)",
+                      },
+                    },
+                    "& .Mui-selected": {
+                      backgroundColor: "#111827 !important",
+                      color: "#f8fafc !important",
+                      boxShadow: "0 4px 12px rgba(0,0,0,0.4)",
+                      "&:hover": {
+                        backgroundColor: "#0f172a !important",
+                      },
+                    },
+                  }}
+                />
+
+                <Typography variant="body2" className="text-gray-600">
+                  10 per page
+                </Typography>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </Fade>
     </div>
   );
 };

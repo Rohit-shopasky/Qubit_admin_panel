@@ -1,251 +1,405 @@
-import type { SubmitHandler } from "react-hook-form";
-import { useForm } from "react-hook-form";
-import { Link } from "react-router-dom";
-import type { NewsData } from "../types/form";
+import React, { useEffect } from "react";
+import { useForm, type SubmitHandler, type Resolver } from "react-hook-form";
 import { yupResolver } from "@hookform/resolvers/yup";
 import { newsSchema } from "../utils/validationSchema";
+import { useNavigate, useLocation } from "react-router-dom";
+import type { NewsItem } from "../types/news";
 import {
   TextField,
   Button,
-  CircularProgress,
   Card,
   CardContent,
   Typography,
+  CircularProgress,
+  Box,
+  Divider,
+  Chip,
 } from "@mui/material";
-import { ArrowRight, Notes } from "@mui/icons-material";
+import { FiArrowRight } from "react-icons/fi";
 import toast, { Toaster } from "react-hot-toast";
-import { useAppDispatch, useAppSelector } from "../hooks/useAppSelector";
-import { postNewsThunk } from "../features/news/newsSlice";
+import * as yup from "yup";
 
-const PostForm = () => {
-  const dispatch = useAppDispatch();
-  const token = useAppSelector((state) => state.auth.token);
+type FormData = yup.InferType<typeof newsSchema>;
+
+interface Field {
+  name: keyof FormData;
+  label: string;
+  placeholder: string;
+  type?: "text" | "url" | "date" | "number";
+  multiline?: true;
+  rows?: number;
+  min?: number;
+  max?: number;
+}
+
+const fields: readonly Field[] = [
+  { name: "title", label: "Title", placeholder: "Enter title" },
+  {
+    name: "summary",
+    label: "Summary",
+    placeholder: "Write a short summary",
+    multiline: true,
+    rows: 3,
+  },
+  { name: "source", label: "Source", placeholder: "Enter source name" },
+  {
+    name: "imageLink",
+    label: "Image URL (optional)",
+    placeholder: "Image link (e.g., https://example.com/image.jpg)",
+    type: "url",
+  },
+  { name: "category", label: "Category", placeholder: "Enter Category" },
+  {
+    name: "subCategory",
+    label: "Sub-Category",
+    placeholder: "Enter sub-category",
+  },
+  {
+    name: "typeOfNews",
+    label: "Type",
+    placeholder: "e.g. Article, Blog, Trending, News",
+  },
+  {
+    name: "publisherName",
+    label: "Publisher",
+    placeholder: "Enter publisher's name...",
+  },
+  {
+    name: "dateOfNews",
+    label: "Date",
+    placeholder: "2025-11-09",
+    type: "date",
+  },
+  {
+    name: "scoring",
+    label: "Score *",
+    placeholder: "Rate the article's credibility (1-10)",
+    type: "number",
+    min: 1,
+    max: 10,
+  },
+  {
+    name: "content",
+    label: "Content",
+    placeholder: "Full article content here...",
+    multiline: true,
+    rows: 6,
+  },
+] as const;
+
+const API_URL = import.meta.env.VITE_POST_NEWS_API_URL;
+const UPDATE_API = import.meta.env.VITE_UPDATE_NEWS_API_URL;
+
+const PostForm: React.FC = () => {
+  const navigate = useNavigate();
+  const location = useLocation();
+
   const {
     register,
     handleSubmit,
-    reset,
     formState: { errors, isSubmitting },
-  } = useForm<NewsData>({
-    resolver: yupResolver(newsSchema),
+    reset,
+    setValue,
+  } = useForm<FormData>({
+    resolver: yupResolver(newsSchema) as Resolver<FormData>,
   });
 
-  const onSubmit: SubmitHandler<NewsData> = async (data) => {
+  const item = location.state?.item as NewsItem | undefined;
+  const isNewFromReview = location.state?.isNewFromReview === true;
+
+  const isEditMode = Boolean(item) && !isNewFromReview;
+
+  useEffect(() => {
+    if (!item) return;
+
+    fields.forEach((field) => {
+      const key = field.name;
+      const value = item[key as keyof NewsItem];
+
+      if (value != null) {
+        if (key === "scoring") {
+          const num = Number(value);
+          setValue(key, Number.isNaN(num) ? 5 : num);
+        } else {
+          setValue(key, String(value));
+        }
+      }
+    });
+  }, [item, setValue]);
+
+  const onSubmit: SubmitHandler<FormData> = async (data) => {
     try {
-      await dispatch(postNewsThunk({ news: data, token: token! })).unwrap();
-      toast.success("News posted successfully!");
-      reset();
-    } catch (error: unknown) {
-      console.error("Post news error:", error);
-      toast.error("Failed to post news. Please try again.");
+      const token = localStorage.getItem("authToken");
+
+      if (!token) {
+        toast.error("You are not logged in.");
+        navigate("/login");
+        return;
+      }
+
+      const scoring = Math.round(Number(data.scoring));
+      if (isNaN(scoring) || scoring < 1 || scoring > 10) {
+        toast.error("Score must be a whole number from 1 to 10");
+        return;
+      }
+
+      const payload = {
+        title: data.title,
+        summary: data.summary,
+        source: data.source,
+        category: data.category,
+        subCategory: data.subCategory,
+        typeOfNews: data.typeOfNews,
+        publisherName: data.publisherName,
+        dateOfNews: data.dateOfNews,
+        scoring,
+        content: data.content,
+        ...(data.imageLink && { imageLink: data.imageLink }),
+      };
+
+      const url = isEditMode ? `${UPDATE_API}/${item!.id}` : API_URL;
+
+      const res = await fetch(url, {
+        method: isEditMode ? "PUT" : "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+      });
+
+      let result;
+      try {
+        result = await res.json();
+      } catch {
+        result = await res.text();
+      }
+
+      if (!res.ok) {
+        throw new Error(result.message || result.error || result);
+      }
+
+      toast.success(isEditMode ? "Updated!" : "Posted!");
+      if (!isEditMode) reset();
+      navigate("/news");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed");
     }
   };
 
-  const fields = [
-    {
-      name: "title",
-      label: "Title",
-      placeholder: "Enter title",
-      ariaLabel: "News title",
-    },
-    {
-      name: "summary",
-      label: "Summary",
-      placeholder: "Enter summary",
-      multiline: true,
-      rows: 4,
-      ariaLabel: "News summary",
-    },
-    {
-      name: "source",
-      label: "Source",
-      placeholder: "Enter source",
-      ariaLabel: "News source",
-    },
-    {
-      name: "imageLink",
-      label: "Image Link",
-      placeholder: "Enter image URL",
-      ariaLabel: "Image URL",
-    },
-    {
-      name: "category",
-      label: "Category",
-      placeholder: "Enter news category",
-      ariaLabel: "News category",
-    },
-    {
-      name: "subCategory",
-      label: "Sub-Category",
-      placeholder: "Enter news sub-category",
-      ariaLabel: "News sub-category",
-    },
-    {
-      name: "typeOfNews",
-      label: "Type of News",
-      placeholder: "Enter type of news",
-      ariaLabel: "Type of news",
-    },
-    {
-      name: "publisherName",
-      label: "Publisher Name",
-      placeholder: "Enter publisher name",
-      ariaLabel: "Publisher name",
-    },
-    {
-      name: "dateOfNews",
-      label: "Date",
-      type: "date",
-      ariaLabel: "Date of news",
-    },
-    {
-      name: "scoring",
-      label: "Scoring",
-      type: "number",
-      min: 1,
-      max: 10,
-      placeholder: "1 to 10",
-      ariaLabel: "News scoring",
-    },
-    {
-      name: "srNo",
-      label: "Sr. No",
-      type: "number",
-      ariaLabel: "Serial number",
-    },
-  ];
-
   return (
-    <div className="flex justify-center min-h-screen py-14 bg-gradient-to-br from-indigo-200 via-purple-200 to-pink-200">
+    <div className="min-h-screen flex justify-center items-center bg-gradient-to-br from-sky-50 via-indigo-50 to-blue-100 py-20 px-6 relative overflow-hidden">
+      <div className="absolute top-10 left-20 w-64 h-64 bg-indigo-400/15 rounded-full blur-3xl" />
+      <div className="absolute bottom-10 right-20 w-72 h-72 bg-sky-300/20 rounded-full blur-3xl" />
+
       <Toaster position="top-center" />
-      <Card className="w-full max-w-4xl backdrop-blur-xl bg-white/80 shadow-2xl rounded-[28px]">
-        <CardContent className="px-10 py-10">
-          <div className="flex items-center gap-3 mb-10">
-            <div className="bg-blue-600 text-white text-xl font-bold rounded-xl w-12 h-12 flex items-center justify-center shadow-lg">
-              📰
-            </div>
-            <div>
-              <h1 className="font-bold text-3xl tracking-tight text-gray-900">
-                Post News
-              </h1>
-              <p className="text-sm text-gray-500 mt-1">
-                Add a new article to your news dashboard
-              </p>
-            </div>
-          </div>
 
-          <form
-            onSubmit={handleSubmit(onSubmit)}
-            className="grid grid-cols-1 sm:grid-cols-2 gap-7"
-          >
-            {fields.map((field) => (
-              <div
-                key={field.name}
-                className={`flex flex-col gap-1 ${
-                  field.name === "summary" ? "sm:col-span-2" : ""
-                }`}
-              >
-                <Typography
-                  variant="body2"
-                  className="text-gray-800 font-medium"
-                >
-                  {field.label}
-                </Typography>
-
-                <TextField
-                  aria-label={field.ariaLabel}
-                  placeholder={field.placeholder}
-                  type={field.type || "text"}
-                  multiline={!!field.multiline}
-                  rows={field.rows}
-                  fullWidth
-                  variant="outlined"
-                  error={!!errors[field.name as keyof NewsData]}
-                  helperText={errors[field.name as keyof NewsData]?.message}
-                  inputProps={{
-                    min: field.min,
-                    max: field.max,
-                  }}
-                  {...register(field.name as keyof NewsData)}
-                  sx={{
-                    "& .MuiOutlinedInput-root": {
-                      backgroundColor: "#ffffff",
-                      borderRadius: "12px",
-                      transition: "0.2s",
-                      "&:hover fieldset": {
-                        borderColor: "#2563eb",
-                      },
-                      "&.Mui-focused fieldset": {
-                        borderColor: "#7c3aed",
-                        boxShadow: "0 0 6px rgba(124, 58, 237, 0.4)",
-                      },
-                    },
-                  }}
-                />
-              </div>
-            ))}
-
-            <div className="sm:col-span-2 mt-3 flex flex-col gap-3 items-start">
-              <Button
-                type="submit"
-                variant="contained"
-                disabled={isSubmitting}
+      <div className="w-full max-w-5xl">
+        <Card
+          className="w-full shadow-2xl rounded-3xl border border-slate-200/60"
+          sx={{
+            background: "linear-gradient(145deg, #f1f5f9, #e2e8f0)",
+          }}
+        >
+          <CardContent className="px-10 py-12">
+            <div className="mb-12 text-center relative">
+              <Typography
+                variant="h3"
                 sx={{
-                  py: 1.2,
-                  px: 3,
-                  fontSize: "0.925rem",
-                  fontWeight: 600,
-                  borderRadius: "10px",
-                  background: "linear-gradient(to right, #5E50EE, #7A5FFF)",
-                  "&:hover": { filter: "brightness(1.1)" },
-                  width: { xs: "100%", sm: "auto" },
-                  minWidth: "auto",
+                  fontWeight: 900,
+                  background:
+                    "linear-gradient(90deg, #1e293b 0%, #334155 40%, #0f172a 100%)",
+                  WebkitBackgroundClip: "text",
+                  WebkitTextFillColor: "transparent",
+                  letterSpacing: "0.8px",
+                  textTransform: "uppercase",
+                  fontSize: "2.2rem",
                 }}
-                startIcon={
-                  isSubmitting ? (
-                    <CircularProgress size={18} color="inherit" />
-                  ) : undefined
-                }
               >
-                {isSubmitting ? "Posting..." : "Post News"}
-              </Button>
+                {isEditMode
+                  ? "Update the article details"
+                  : "Add a new article"}
+              </Typography>
 
-              <Link
-                to="/news"
-                className="group inline-flex items-center gap-2 text-sm font-medium text-blue-600 hover:text-blue-700 transition-all duration-200"
+              <div
+                style={{
+                  width: "90px",
+                  height: "4px",
+                  background:
+                    "linear-gradient(to right, #6366f1, #8b5cf6, #a78bfa)",
+                  borderRadius: "9999px",
+                  margin: "8px auto 0",
+                }}
+              />
+
+              {isNewFromReview && (
+                <Box sx={{ mt: 2, mb: 1 }}>
+                  <Chip
+                    label="From Review Queue"
+                    size="small"
+                    color="secondary"
+                  />
+                </Box>
+              )}
+
+              <Typography
+                variant="body2"
+                sx={{
+                  color: "#475569",
+                  mt: 2,
+                  fontWeight: 500,
+                  fontSize: "1rem",
+                  letterSpacing: "0.3px",
+                }}
               >
-                <Notes
-                  sx={{
-                    fontSize: "18px",
-                    opacity: 0.8,
-                    transition: "all 0.2s ease",
-                    ".group:hover &": {
-                      opacity: 1,
-                      transform: "scale(1.1)",
-                    },
-                  }}
-                />
-
-                <span className="underline underline-offset-4 decoration-blue-300 group-hover:decoration-blue-500">
-                  View All News
-                </span>
-
-                <ArrowRight
-                  sx={{
-                    fontSize: "16px",
-                    opacity: 0,
-                    transform: "translateX(-8px)",
-                    transition: "all 0.3s ease",
-                    ".group:hover &": {
-                      opacity: 1,
-                      transform: "translateX(0)",
-                    },
-                  }}
-                />
-              </Link>
+                {isEditMode
+                  ? "Update the article details"
+                  : "Add a new article to your news collection"}
+              </Typography>
             </div>
-          </form>
-        </CardContent>
-      </Card>
+
+            <Divider sx={{ mb: 5, borderColor: "#cbd5e1" }} />
+
+            <form
+              onSubmit={handleSubmit(onSubmit)}
+              className="grid grid-cols-1 sm:grid-cols-2 gap-6"
+            >
+              {fields.map((field) => {
+                const isMultiline = field.multiline === true;
+                const isNumber = field.type === "number";
+
+                return (
+                  <div
+                    key={field.name}
+                    className={`flex flex-col gap-1 ${
+                      isMultiline ? "sm:col-span-2" : ""
+                    }`}
+                  >
+                    <Typography
+                      variant="body2"
+                      sx={{
+                        color: "#1e293b",
+                        fontWeight: 600,
+                        mb: "4px",
+                      }}
+                    >
+                      {field.label}
+                    </Typography>
+
+                    <TextField
+                      type={field.type || "text"}
+                      placeholder={field.placeholder}
+                      multiline={isMultiline}
+                      rows={isMultiline ? field.rows : undefined}
+                      fullWidth
+                      variant="outlined"
+                      error={!!errors[field.name]}
+                      helperText={errors[field.name]?.message}
+                      inputProps={
+                        isNumber
+                          ? {
+                              min: field.min,
+                              max: field.max,
+                              step: 1,
+                              inputMode: "numeric",
+                              pattern: "[0-9]*",
+                            }
+                          : undefined
+                      }
+                      {...register(field.name as keyof FormData)}
+                      sx={{
+                        "& .MuiOutlinedInput-root": {
+                          borderRadius: "12px",
+                          backgroundColor: "#f8fafc",
+                          color: "#0f172a",
+                          transition: "all 0.3s ease",
+                          "& fieldset": {
+                            borderColor: "#cbd5e1",
+                          },
+                          "&:hover fieldset": { borderColor: "#818cf8" },
+                          "&.Mui-focused fieldset": {
+                            borderColor: "#6366f1",
+                            boxShadow: "0 0 10px rgba(99,102,241,0.25)",
+                          },
+                        },
+                        "& input::placeholder, & textarea::placeholder": {
+                          color: "#94a3b8",
+                        },
+                      }}
+                    />
+                  </div>
+                );
+              })}
+
+              <div className="sm:col-span-2 mt-10 flex flex-col items-start gap-4">
+                <div>
+                  <Button
+                    type="submit"
+                    variant="contained"
+                    disabled={isSubmitting}
+                    sx={{
+                      py: 1.4,
+                      px: 4,
+                      fontSize: "1rem",
+                      fontWeight: 700,
+                      borderRadius: "12px",
+                      background:
+                        "linear-gradient(to right, #475569, #64748b, #94a3b8)",
+                      boxShadow: "0 6px 16px rgba(71,85,105,0.25)",
+                      "&:hover": {
+                        background:
+                          "linear-gradient(to right, #334155, #475569, #64748b)",
+                        boxShadow: "0 8px 22px rgba(71,85,105,0.35)",
+                      },
+                      textTransform: "none",
+                      color: "#f8fafc",
+                    }}
+                    startIcon={
+                      isSubmitting ? <CircularProgress size={18} /> : undefined
+                    }
+                  >
+                    {isSubmitting
+                      ? isEditMode
+                        ? "Updating..."
+                        : "Posting..."
+                      : isEditMode
+                      ? "Update News"
+                      : "Post News"}
+                  </Button>
+                </div>
+
+                <Box
+                  component="span"
+                  onClick={() => navigate("/news")}
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 1,
+                    color: "#475569",
+                    cursor: "pointer",
+                    fontWeight: 600,
+                    fontSize: "0.95rem",
+                    mt: 1,
+                    transition: "all 0.3s ease",
+                    "&:hover": {
+                      color: "#1e293b",
+                      transform: "translateX(4px)",
+                    },
+                  }}
+                >
+                  View All News
+                  <FiArrowRight
+                    size={18}
+                    style={{
+                      transition: "transform 0.3s ease",
+                    }}
+                  />
+                </Box>
+              </div>
+            </form>
+          </CardContent>
+        </Card>
+      </div>
     </div>
   );
 };
