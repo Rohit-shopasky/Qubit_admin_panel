@@ -570,6 +570,8 @@ const ViewAllNews: React.FC = () => {
                   size="large"
                   showFirstButton
                   showLastButton
+                  siblingCount={0}
+                  boundaryCount={0}
                   sx={{
                     "& .MuiPaginationItem-root": {
                       borderRadius: "12px",

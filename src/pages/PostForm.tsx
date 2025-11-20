@@ -17,6 +17,7 @@ import {
 } from "@mui/material";
 import { FiArrowRight } from "react-icons/fi";
 import toast, { Toaster } from "react-hot-toast";
+
 import * as yup from "yup";
 
 type FormData = yup.InferType<typeof newsSchema>;
@@ -89,6 +90,7 @@ const fields: readonly Field[] = [
 
 const API_URL = import.meta.env.VITE_POST_NEWS_API_URL;
 const UPDATE_API = import.meta.env.VITE_UPDATE_NEWS_API_URL;
+const DELETE_BASE = import.meta.env.VITE_DELETE_REVIEW_NEWS_API_URL;
 
 const PostForm: React.FC = () => {
   const navigate = useNavigate();
@@ -111,20 +113,27 @@ const PostForm: React.FC = () => {
 
   useEffect(() => {
     if (!item) return;
-
     fields.forEach((field) => {
       const key = field.name;
       const value = item[key as keyof NewsItem];
 
-      if (value != null) {
+      if (value != null && value !== "") {
         if (key === "scoring") {
           const num = Number(value);
-          setValue(key, Number.isNaN(num) ? 5 : num);
+          setValue(key, Number.isNaN(num) ? 7 : num);
         } else {
           setValue(key, String(value));
         }
       }
     });
+
+    if (item.content) {
+      setValue("content", item.content);
+    }
+
+    if (item.imageLink) {
+      setValue("imageLink", item.imageLink);
+    }
   }, [item, setValue]);
 
   const onSubmit: SubmitHandler<FormData> = async (data) => {
@@ -181,7 +190,21 @@ const PostForm: React.FC = () => {
 
       toast.success(isEditMode ? "Updated!" : "Posted!");
       if (!isEditMode) reset();
-      navigate("/news");
+
+      const reviewNewsId = location.state?.reviewNewsId;
+      if (reviewNewsId) {
+        try {
+          await fetch(`${DELETE_BASE}/${encodeURIComponent(reviewNewsId)}`, {
+            method: "DELETE",
+          });
+        } catch (err) {
+          toast.error(
+            err instanceof Error ? err.message : "Failed to delete news"
+          );
+        }
+      }
+
+      navigate("/news", { replace: true });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed");
     }
@@ -233,11 +256,16 @@ const PostForm: React.FC = () => {
               />
 
               {isNewFromReview && (
-                <Box sx={{ mt: 2, mb: 1 }}>
+                <Box sx={{ mt: 3, mb: 2, textAlign: "center" }}>
                   <Chip
-                    label="From Review Queue"
-                    size="small"
-                    color="secondary"
+                    label="AI Ready - Just Review & Post"
+                    color="success"
+                    size="medium"
+                    sx={{
+                      fontWeight: 600,
+                      background: "linear-gradient(90deg, #10b981, #059669)",
+                      color: "white",
+                    }}
                   />
                 </Box>
               )}

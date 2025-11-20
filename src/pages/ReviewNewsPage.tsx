@@ -50,6 +50,7 @@ interface NewsItem {
 
 const GET_URL = import.meta.env.VITE_GET_REVIEW_NEWS_API_URL;
 const DELETE_BASE = import.meta.env.VITE_DELETE_REVIEW_NEWS_API_URL;
+const SUMMARIZE_URL = import.meta.env.VITE_SUMMARIZE_NEWS_API_URL;
 
 const stringToColor = (str?: string) => {
   if (!str) return "#9e9e9e";
@@ -106,7 +107,7 @@ const NewsCard: React.FC<NewsCardProps> = ({
         <Box
           sx={{
             width: "100%",
-            height: 230,
+            height: { xs: 180, sm: 200, md: 230 },
             overflow: "hidden",
             borderTopLeftRadius: 12,
             borderTopRightRadius: 12,
@@ -136,7 +137,7 @@ const NewsCard: React.FC<NewsCardProps> = ({
             mb: 2,
             lineHeight: 1.5,
             display: "-webkit-box",
-            WebkitLineClamp: 4,
+            WebkitLineClamp: 3,
             WebkitBoxOrient: "vertical",
             overflow: "hidden",
             textOverflow: "ellipsis",
@@ -310,19 +311,58 @@ const ReviewNewsPage: React.FC = () => {
     setActionStatus((s) => ({ ...s, [item.id]: "loading" }));
 
     try {
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      const token = localStorage.getItem("authToken");
+      if (!token) throw new Error("Please login again");
+
+      const res = await fetch(SUMMARIZE_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ newsId: item.id }),
+      });
+
+      if (!res.ok) {
+        const err = await res.text();
+        throw new Error(err || "Failed to generate summary");
+      }
+
+      const data = await res.json();
+
+      const enrichedItem = {
+        ...item,
+        title: data.newsData.title || item.title,
+        summary: data.newsData.summary || "No summary",
+        content: data.newsData.newsDetails?.content || item.summary,
+        imageLink: data.newsData.thumbnail || item.imageLink || null,
+        source: data.newsData.url || item.source,
+        category: data.newsData.category || "General",
+        dateOfNews: data.newsData.newsDetails?.date || item.dateOfNews,
+        scoring: 8,
+        publisherName: item.publisherName || "Unknown",
+      };
 
       setActionStatus((s) => ({ ...s, [item.id]: "approved" }));
 
-      toast.success("Opening post form...", {
-        icon: <CheckCircleIcon sx={{ color: "#10b981" }} />,
+      toast.success("AI Summary Ready!", {
+        duration: 3000,
+        position: "top-center",
+        style: { marginTop: "5rem" },
       });
 
-      navigate("/post-news", { state: { item, isNewFromReview: true } });
-    } catch (err: unknown) {
+      navigate("/post-news", {
+        state: {
+          item: enrichedItem,
+          isNewFromReview: true,
+          reviewNewsId: enrichedItem?.id,
+        },
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Failed to process article";
       setActionStatus((s) => ({ ...s, [item.id]: "idle" }));
-      const msg = err instanceof Error ? err.message : "Action failed";
-      toast.error(msg);
+      toast.error(message);
     }
   };
 
@@ -352,8 +392,14 @@ const ReviewNewsPage: React.FC = () => {
   };
 
   const getPageNumbers = () => {
+    let start = Math.max(1, currentPage - 1);
+    const end = Math.min(totalPages, start + 2);
+    if (end - start < 2) {
+      start = Math.max(1, end - 2);
+    }
+
     const pages: number[] = [];
-    for (let i = 1; i <= totalPages; i++) pages.push(i);
+    for (let i = start; i <= end; i++) pages.push(i);
     return pages;
   };
 
@@ -430,8 +476,13 @@ const ReviewNewsPage: React.FC = () => {
           <Box
             sx={{
               display: "grid",
-              gridTemplateColumns: "repeat(auto-fill, minmax(340px, 1fr))",
-              gap: 3,
+              gridTemplateColumns: {
+                xs: "1fr",
+                sm: "repeat(2, 1fr)",
+                md: "repeat(3, 1fr)",
+              },
+              gap: { xs: 2, sm: 3 },
+              px: { xs: 1, sm: 2 },
             }}
           >
             {news.map((item) => (
@@ -457,19 +508,31 @@ const ReviewNewsPage: React.FC = () => {
             >
               <Button
                 disabled={currentPage === 1}
+                onClick={() => fetchNews(1)}
+                sx={{
+                  minWidth: 40,
+                  height: 40,
+                  borderRadius: "50%",
+                  bgcolor: "#f0f0f0",
+                  "&:hover": { bgcolor: "#e0e0e0" },
+                }}
+              >
+                «
+              </Button>
+
+              <Button
+                disabled={currentPage === 1}
                 onClick={() => fetchNews(currentPage - 1)}
                 sx={{
                   minWidth: 40,
                   height: 40,
                   borderRadius: "50%",
                   bgcolor: "#f0f0f0",
-                  color: "#111",
                   "&:hover": { bgcolor: "#e0e0e0" },
                 }}
               >
-                &#8592;
+                ‹
               </Button>
-
               {getPageNumbers().map((page) => (
                 <Button
                   key={page}
@@ -481,9 +544,6 @@ const ReviewNewsPage: React.FC = () => {
                     bgcolor: page === currentPage ? "#111" : "#f0f0f0",
                     color: page === currentPage ? "#fff" : "#111",
                     fontWeight: "bold",
-                    "&:hover": {
-                      bgcolor: page === currentPage ? "#111" : "#e0e0e0",
-                    },
                   }}
                 >
                   {page}
@@ -498,11 +558,24 @@ const ReviewNewsPage: React.FC = () => {
                   height: 40,
                   borderRadius: "50%",
                   bgcolor: "#f0f0f0",
-                  color: "#111",
                   "&:hover": { bgcolor: "#e0e0e0" },
                 }}
               >
-                &#8594;
+                ›
+              </Button>
+
+              <Button
+                disabled={currentPage === totalPages}
+                onClick={() => fetchNews(totalPages)}
+                sx={{
+                  minWidth: 40,
+                  height: 40,
+                  borderRadius: "50%",
+                  bgcolor: "#f0f0f0",
+                  "&:hover": { bgcolor: "#e0e0e0" },
+                }}
+              >
+                »
               </Button>
             </Box>
           )}

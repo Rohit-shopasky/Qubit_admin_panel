@@ -1,6 +1,6 @@
 import React, { useEffect } from "react";
 import { useForm, type SubmitHandler } from "react-hook-form";
-import { useNavigate, useLocation } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { useAppDispatch, useAppSelector } from "../hooks/useAppSelector";
 import { login } from "../features/auth/authSlice";
 import {
@@ -21,7 +21,6 @@ interface LoginForm {
 const Login: React.FC = () => {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
-  const location = useLocation();
 
   const {
     register,
@@ -33,15 +32,12 @@ const Login: React.FC = () => {
     (state) => state.auth
   );
 
-  const from =
-    (location.state as { from?: { pathname: string } })?.from?.pathname ||
-    "/review-news";
-
+  const redirectTo = "/review-news";
   useEffect(() => {
     if (isAuthenticated) {
-      navigate(from, { replace: true });
+      navigate(redirectTo, { replace: true });
     }
-  }, [isAuthenticated, navigate, from]);
+  }, [isAuthenticated, navigate]);
 
   const onSubmit: SubmitHandler<LoginForm> = async (data) => {
     try {
