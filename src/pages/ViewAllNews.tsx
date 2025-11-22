@@ -34,6 +34,8 @@ import {
 import toast, { Toaster } from "react-hot-toast";
 import { Link } from "react-router-dom";
 import type { NewsItem } from "../types/news";
+import axiosInstance from "../utils/axiosConfig";
+import axios from "axios";
 
 const API_URL = import.meta.env.VITE_GET_POSTED_NEWS_API_URL;
 const DELETE_API = import.meta.env.VITE_DELETE_NEWS_API_URL;
@@ -50,31 +52,23 @@ const ViewAllNews: React.FC = () => {
   const fetchNews = async () => {
     setLoading(true);
     setError(null);
-
     try {
-      const token = localStorage.getItem("authToken");
-
-      const res = await fetch(API_URL, {
-        method: "GET",
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
-
-      if (!res.ok) {
-        const txt = await res.text();
-        throw new Error(`HTTP ${res.status}: ${txt}`);
-      }
-
-      const json = await res.json();
-      const items: NewsItem[] = Array.isArray(json.data) ? json.data : [];
-
+      const { data } = await axiosInstance.get(API_URL);
+      const items: NewsItem[] = Array.isArray(data.data) ? data.data : [];
       setNewsItems(items);
       toast.success(`Loaded ${items.length} articles`);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed";
-      setError(msg);
-      toast.error(msg);
+    } catch (error) {
+      if (axios.isAxiosError(error)) {
+        const message =
+          error.response?.data?.message ||
+          (error.response?.status === 401
+            ? "Session expired"
+            : "Failed to load news");
+        toast.error(message);
+      } else {
+        toast.error("Network error - check your connection");
+      }
+      setError("Failed to load news");
       setNewsItems([]);
     } finally {
       setLoading(false);
@@ -85,33 +79,25 @@ const ViewAllNews: React.FC = () => {
     if (!confirm("Are you sure you want to delete this news item?")) return;
 
     try {
-      const token = localStorage.getItem("authToken");
-
-      const res = await fetch(`${DELETE_API}/${id}`, {
-        method: "DELETE",
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
-
-      if (!res.ok) {
-        const txt = await res.text();
-        throw new Error(`HTTP ${res.status}: ${txt}`);
-      }
-
+      await axiosInstance.delete(`${DELETE_API}/${id}`);
       toast.success("News deleted successfully");
-
       setNewsItems((prev) => prev.filter((n) => n.id !== id));
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Delete failed";
-      toast.error(message);
+    } catch (error) {
+      if (axios.isAxiosError(error) && error.response?.status === 401) {
+        toast.error("Session expired");
+      } else {
+        toast.error("Delete failed");
+      }
     }
   };
 
   const handleRefresh = async () => {
     setRefreshing(true);
-    await fetchNews();
-    setTimeout(() => setRefreshing(false), 600);
+    try {
+      await fetchNews();
+    } finally {
+      setTimeout(() => setRefreshing(false), 600);
+    }
   };
 
   useEffect(() => {

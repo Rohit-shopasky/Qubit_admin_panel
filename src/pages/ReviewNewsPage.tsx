@@ -19,6 +19,8 @@ import DoneIcon from "@mui/icons-material/Done";
 import CloseIcon from "@mui/icons-material/Close";
 import toast, { Toaster } from "react-hot-toast";
 import { useNavigate } from "react-router-dom";
+import axiosInstance from "../utils/axiosConfig";
+import type { AxiosError } from "axios";
 
 interface ApiItem {
   newsId?: string;
@@ -46,6 +48,7 @@ interface NewsItem {
   source?: string;
   category?: string;
   dateOfNews?: string;
+  content?: string;
 }
 
 const GET_URL = import.meta.env.VITE_GET_REVIEW_NEWS_API_URL;
@@ -266,39 +269,36 @@ const ReviewNewsPage: React.FC = () => {
     setError(null);
 
     try {
-      const res = await fetch(`${GET_URL}?page=${page}&limit=${pageSize}`, {
-        method: "GET",
-        headers: { Accept: "application/json" },
+      const response = await axiosInstance.get(GET_URL, {
+        params: { page, limit: pageSize },
       });
 
-      if (!res.ok) {
-        const text = await res.text();
-        throw new Error(`Failed to fetch news (status ${res.status}): ${text}`);
-      }
-
-      const payload = await res.json();
+      const payload = response.data;
       const arr: ApiItem[] = payload?.data ?? [];
       setNews(arr.map(mapApiToNewsItem));
 
       const pagination = payload?.pagination;
       setCurrentPage(pagination?.currentPage || 1);
       setTotalPages(pagination?.totalPages || 1);
-    } catch (err: unknown) {
+    } catch (err) {
+      console.error("Fetch news error:", err);
+      const error = err as AxiosError<{ message?: string }>;
+
+      if (error.response?.status === 401) {
+        return;
+      }
+
       setNews([]);
-      setError(err instanceof Error ? err.message : "Failed to load news");
+      const message =
+        error.response?.data?.message || error.message || "Failed to load news";
+      setError(message);
     } finally {
       setLoading(false);
     }
   };
 
   const deleteNews = async (newsId: string) => {
-    const url = `${DELETE_BASE}/${encodeURIComponent(newsId)}`;
-    const res = await fetch(url, { method: "DELETE" });
-
-    if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`Delete failed (${res.status}): ${text}`);
-    }
+    await axiosInstance.delete(`${DELETE_BASE}/${newsId}`);
   };
 
   useEffect(() => {
@@ -311,24 +311,11 @@ const ReviewNewsPage: React.FC = () => {
     setActionStatus((s) => ({ ...s, [item.id]: "loading" }));
 
     try {
-      const token = localStorage.getItem("authToken");
-      if (!token) throw new Error("Please login again");
-
-      const res = await fetch(SUMMARIZE_URL, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ newsId: item.id }),
+      const response = await axiosInstance.post(SUMMARIZE_URL, {
+        newsId: item.id,
       });
 
-      if (!res.ok) {
-        const err = await res.text();
-        throw new Error(err || "Failed to generate summary");
-      }
-
-      const data = await res.json();
+      const data = response.data;
 
       const enrichedItem = {
         ...item,
@@ -359,9 +346,17 @@ const ReviewNewsPage: React.FC = () => {
         },
       });
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Failed to process article";
       setActionStatus((s) => ({ ...s, [item.id]: "idle" }));
+      const error = err as AxiosError<{ message?: string }>;
+
+      if (error.response?.status === 401) {
+        return;
+      }
+
+      const message =
+        error.response?.data?.message ||
+        error.message ||
+        "Failed to process article";
       toast.error(message);
     }
   };

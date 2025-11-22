@@ -17,7 +17,7 @@ import {
 } from "@mui/material";
 import { FiArrowRight } from "react-icons/fi";
 import toast, { Toaster } from "react-hot-toast";
-
+import axiosInstance from "../utils/axiosConfig";
 import * as yup from "yup";
 
 type FormData = yup.InferType<typeof newsSchema>;
@@ -138,14 +138,6 @@ const PostForm: React.FC = () => {
 
   const onSubmit: SubmitHandler<FormData> = async (data) => {
     try {
-      const token = localStorage.getItem("authToken");
-
-      if (!token) {
-        toast.error("You are not logged in.");
-        navigate("/login");
-        return;
-      }
-
       const scoring = Math.round(Number(data.scoring));
       if (isNaN(scoring) || scoring < 1 || scoring > 10) {
         toast.error("Score must be a whole number from 1 to 10");
@@ -168,45 +160,28 @@ const PostForm: React.FC = () => {
 
       const url = isEditMode ? `${UPDATE_API}/${item!.id}` : API_URL;
 
-      const res = await fetch(url, {
+      await axiosInstance({
         method: isEditMode ? "PUT" : "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(payload),
+        url,
+        data: payload,
       });
-
-      let result;
-      try {
-        result = await res.json();
-      } catch {
-        result = await res.text();
-      }
-
-      if (!res.ok) {
-        throw new Error(result.message || result.error || result);
-      }
 
       toast.success(isEditMode ? "Updated!" : "Posted!");
       if (!isEditMode) reset();
 
       const reviewNewsId = location.state?.reviewNewsId;
       if (reviewNewsId) {
-        try {
-          await fetch(`${DELETE_BASE}/${encodeURIComponent(reviewNewsId)}`, {
-            method: "DELETE",
-          });
-        } catch (err) {
-          toast.error(
-            err instanceof Error ? err.message : "Failed to delete news"
-          );
-        }
+        await axiosInstance.delete(
+          `${DELETE_BASE}/${encodeURIComponent(reviewNewsId)}`
+        );
       }
 
       navigate("/news", { replace: true });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed");
+      const error = err as import("axios").AxiosError<{ message?: string }>;
+      const msg =
+        error.response?.data?.message || "Operation failed. Please try again.";
+      toast.error(msg);
     }
   };
 

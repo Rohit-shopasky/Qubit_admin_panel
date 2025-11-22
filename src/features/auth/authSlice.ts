@@ -29,7 +29,7 @@ if (token && !validToken) {
 
 const initialState: AuthState = {
   isAuthenticated: !!validToken,
-  token: localStorage.getItem("authToken"),
+  token: validToken,
   loading: false,
   error: null,
 };
