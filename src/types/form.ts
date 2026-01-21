@@ -3,11 +3,12 @@ export interface NewsData {
   summary: string;
   source: string;
   imageLink?: string;
-  category: string;
-  subCategory: string;
+  categoryId: number;
+  subCategoryId: number;
   typeOfNews: string;
   publisherName: string;
   dateOfNews: string;
   scoring: number;
   content: string;
+  tags?: string;
 }

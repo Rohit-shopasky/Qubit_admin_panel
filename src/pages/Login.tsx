@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { useForm, type SubmitHandler } from "react-hook-form";
 import { useNavigate } from "react-router-dom";
 import { useAppDispatch, useAppSelector } from "../hooks/useAppSelector";
@@ -10,7 +10,10 @@ import {
   CardContent,
   Typography,
   Alert,
+  InputAdornment,
+  IconButton,
 } from "@mui/material";
+import { Visibility, VisibilityOff } from "@mui/icons-material";
 import toast, { Toaster } from "react-hot-toast";
 
 interface LoginForm {
@@ -21,6 +24,7 @@ interface LoginForm {
 const Login: React.FC = () => {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
+  const [showPassword, setShowPassword] = useState(false);
 
   const {
     register,
@@ -29,7 +33,7 @@ const Login: React.FC = () => {
   } = useForm<LoginForm>();
 
   const { isAuthenticated, error, loading } = useAppSelector(
-    (state) => state.auth
+    (state) => state.auth,
   );
 
   const redirectTo = "/review-news";
@@ -118,7 +122,7 @@ const Login: React.FC = () => {
               <TextField
                 aria-label="Password"
                 placeholder="Enter your password"
-                type="password"
+                type={showPassword ? "text" : "password"}
                 autoComplete="current-password"
                 fullWidth
                 variant="outlined"
@@ -131,6 +135,20 @@ const Login: React.FC = () => {
                     message: "Password must be at least 6 characters",
                   },
                 })}
+                InputProps={{
+                  endAdornment: (
+                    <InputAdornment position="end">
+                      <IconButton
+                        aria-label="toggle password visibility"
+                        onClick={() => setShowPassword(!showPassword)}
+                        onMouseDown={(e) => e.preventDefault()}
+                        edge="end"
+                      >
+                        {showPassword ? <VisibilityOff /> : <Visibility />}
+                      </IconButton>
+                    </InputAdornment>
+                  ),
+                }}
                 sx={{
                   "& .MuiOutlinedInput-root": {
                     backgroundColor: "#ffffff",

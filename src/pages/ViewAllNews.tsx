@@ -53,8 +53,15 @@ const ViewAllNews: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const { data } = await axiosInstance.get(API_URL);
-      const items: NewsItem[] = Array.isArray(data.data) ? data.data : [];
+      const { data } = await axiosInstance.get(API_URL, {
+        params: {
+          page: 1,
+          limit: 100,
+          sortBy: "createdAt",
+          sortOrder: "desc",
+        },
+      });
+      const items: NewsItem[] = Array.isArray(data.news) ? data.news : [];
       setNewsItems(items);
       toast.success(`Loaded ${items.length} articles`);
     } catch (error) {
@@ -75,13 +82,13 @@ const ViewAllNews: React.FC = () => {
     }
   };
 
-  const handleDelete = async (id: number) => {
+  const handleDelete = async (newsId: string) => {
     if (!confirm("Are you sure you want to delete this news item?")) return;
 
     try {
-      await axiosInstance.delete(`${DELETE_API}/${id}`);
+      await axiosInstance.delete(`${DELETE_API}/${newsId}`);
       toast.success("News deleted successfully");
-      setNewsItems((prev) => prev.filter((n) => n.id !== id));
+      setNewsItems((prev) => prev.filter((n) => n.newsId !== newsId));
     } catch (error) {
       if (axios.isAxiosError(error) && error.response?.status === 401) {
         toast.error("Session expired");
@@ -110,9 +117,11 @@ const ViewAllNews: React.FC = () => {
       (i) =>
         i.title?.toLowerCase().includes(s) ||
         i.summary?.toLowerCase().includes(s) ||
-        i.category?.toLowerCase().includes(s) ||
+        i.category?.name?.toLowerCase().includes(s) ||
+        i.subCategory?.name?.toLowerCase().includes(s) ||
         i.publisherName?.toLowerCase().includes(s) ||
-        i.id?.toString().toLowerCase().includes(s)
+        i.newsId?.toLowerCase().includes(s) ||
+        i.tags?.some((tag) => tag.toLowerCase().includes(s))
     );
   }, [newsItems, searchTerm]);
 
@@ -132,9 +141,6 @@ const ViewAllNews: React.FC = () => {
             <Skeleton variant="text" width="80%" height={32} />
           </TableCell>
         ))}
-      <TableCell>
-        <Skeleton variant="circular" width={32} height={32} />
-      </TableCell>
     </TableRow>
   );
 
@@ -161,6 +167,7 @@ const ViewAllNews: React.FC = () => {
         {[
           "Title",
           "Summary",
+          "Tags",
           "Source",
           "Image",
           "Category",
@@ -169,7 +176,6 @@ const ViewAllNews: React.FC = () => {
           "Publisher",
           "Date",
           "Score",
-          "ID",
           "Actions",
         ].map((h) => (
           <TableCell key={h}>{h}</TableCell>
@@ -256,18 +262,18 @@ const ViewAllNews: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-indigo-50 to-purple-50 py-8 px-4 md:px-6 lg:px-8">
+    <div className="min-h-screen bg-linear-to-br from-slate-50 via-indigo-50 to-purple-50 py-8 px-4 md:px-6 lg:px-8">
       <Toaster position="top-center" />
       <Fade in timeout={600}>
         <Card className="max-w-7xl mx-auto bg-white shadow-2xl rounded-3xl overflow-hidden">
           <CardContent className="p-6 md:p-8 lg:p-10 space-y-8">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-4">
-                <div className="p-3 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-2xl shadow-xl transform hover:scale-110 transition-transform duration-300">
+                <div className="p-3 bg-linear-to-br from-indigo-500 to-purple-600 rounded-2xl shadow-xl transform hover:scale-110 transition-transform duration-300">
                   <Newspaper className="w-8 h-8 text-white" />
                 </div>
                 <div>
-                  <h1 className="text-3xl md:text-4xl font-bold bg-gradient-to-r from-gray-800 to-gray-600 bg-clip-text text-transparent">
+                  <h1 className="text-3xl md:text-4xl font-bold bg-linear-to-r from-gray-800 to-gray-600 bg-clip-text text-transparent">
                     News Dashboard
                   </h1>
                   <p className="text-sm text-gray-600 mt-1">
@@ -374,6 +380,32 @@ const ViewAllNews: React.FC = () => {
                             {n.summary || "—"}
                           </TableCell>
                           <TableCell>
+                            <Box
+                              sx={{
+                                display: "flex",
+                                gap: 0.5,
+                                flexWrap: "wrap",
+                                maxWidth: 150,
+                              }}
+                            >
+                              {n.tags && n.tags.length > 0
+                                ? n.tags.map((tag, i) => (
+                                    <Chip
+                                      key={i}
+                                      label={tag}
+                                      size="small"
+                                      sx={{
+                                        backgroundColor: alpha("#10b981", 0.15),
+                                        color: "#065f46",
+                                        fontWeight: 500,
+                                        fontSize: "0.7rem",
+                                      }}
+                                    />
+                                  ))
+                                : "—"}
+                            </Box>
+                          </TableCell>
+                          <TableCell>
                             {n.source ? (
                               <a
                                 href={n.source}
@@ -403,7 +435,7 @@ const ViewAllNews: React.FC = () => {
                           </TableCell>
                           <TableCell>
                             <Chip
-                              label={n.category}
+                              label={n.category?.name || "—"}
                               size="small"
                               sx={{
                                 background:
@@ -416,7 +448,7 @@ const ViewAllNews: React.FC = () => {
                           </TableCell>
                           <TableCell>
                             <Chip
-                              label={n.subCategory || "—"}
+                              label={n.subCategory?.name || "—"}
                               size="small"
                               sx={{
                                 backgroundColor: alpha("#14b8a6", 0.15),
@@ -462,16 +494,13 @@ const ViewAllNews: React.FC = () => {
                               }}
                             />
                           </TableCell>
-                          <TableCell className="text-xs font-mono text-gray-500">
-                            {n.id}
-                          </TableCell>
                           <TableCell>
                             <Box className="flex justify-center">
                               <Tooltip title="Edit News" placement="left">
                                 <IconButton
                                   component={Link}
                                   to="/post-news"
-                                  state={{ item: n }}
+                                  state={{ item: n, fromViewAll: true }}
                                   size="small"
                                   sx={{
                                     backgroundColor: alpha("#6366f1", 0.1),
@@ -489,7 +518,7 @@ const ViewAllNews: React.FC = () => {
 
                               <Tooltip title="Delete News" placement="left">
                                 <IconButton
-                                  onClick={() => handleDelete(n.id)}
+                                  onClick={() => handleDelete(n.newsId)}
                                   size="small"
                                   sx={{
                                     backgroundColor: alpha("#ef4444", 0.15),

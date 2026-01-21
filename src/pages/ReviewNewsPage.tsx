@@ -17,23 +17,28 @@ import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import CancelIcon from "@mui/icons-material/Cancel";
 import DoneIcon from "@mui/icons-material/Done";
 import CloseIcon from "@mui/icons-material/Close";
+import InboxIcon from "@mui/icons-material/Inbox";
 import toast, { Toaster } from "react-hot-toast";
 import { useNavigate } from "react-router-dom";
 import axiosInstance from "../utils/axiosConfig";
 import type { AxiosError } from "axios";
 
-interface ApiItem {
-  newsId?: string;
+interface RawNewsItem {
+  rawNewsId: string;
+  url: string;
   category?: string;
-  url?: string;
+  title?: string;
+  content?: string;
+  thumbnail?: string;
   newsDetails?: {
     id?: string;
     title?: string;
     content?: string;
     thumbnail?: string;
-    category?: string;
-    date?: string;
+    publisher_name?: string;
+    date_of_news?: string;
   };
+  newsDate?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -51,30 +56,8 @@ interface NewsItem {
   content?: string;
 }
 
-const GET_URL = import.meta.env.VITE_GET_REVIEW_NEWS_API_URL;
-const DELETE_BASE = import.meta.env.VITE_DELETE_REVIEW_NEWS_API_URL;
-const SUMMARIZE_URL = import.meta.env.VITE_SUMMARIZE_NEWS_API_URL;
-
-const stringToColor = (str?: string) => {
-  if (!str) return "#9e9e9e";
-  let hash = 0;
-  for (let i = 0; i < str.length; i++) {
-    hash = str.charCodeAt(i) + ((hash << 5) - hash);
-  }
-  return `hsl(${hash % 360}, 70%, 50%)`;
-};
-
-const mapApiToNewsItem = (it: ApiItem): NewsItem => ({
-  id: it.newsId || it.newsDetails?.id || String(Math.random()),
-  title: it.newsDetails?.title || "Untitled News",
-  summary: it.newsDetails?.content?.slice(0, 220) || "No summary available",
-  publisherName: it.newsDetails?.category || it.category || "Unknown",
-  imageLink: it.newsDetails?.thumbnail || null,
-  timeAgo: it.createdAt ? new Date(it.createdAt).toLocaleString() : "Just now",
-  category: it.category || it.newsDetails?.category || "General",
-  dateOfNews: it.newsDetails?.date || it.createdAt || "",
-  source: it.url || "",
-});
+const GET_PENDING_URL = import.meta.env.VITE_GET_PENDING_NEWS_API_URL;
+const REJECT_URL = import.meta.env.VITE_REJECT_NEWS_API_URL;
 
 interface NewsCardProps {
   item: NewsItem;
@@ -89,9 +72,18 @@ const NewsCard: React.FC<NewsCardProps> = ({
   onApprove,
   onReject,
 }) => {
+  const stringToColor = (str?: string) => {
+    if (!str) return "#9e9e9e";
+    let hash = 0;
+    for (let i = 0; i < str.length; i++) {
+      hash = str.charCodeAt(i) + ((hash << 5) - hash);
+    }
+    return `hsl(${hash % 360}, 70%, 50%)`;
+  };
+
   const avatarColor = React.useMemo(
     () => stringToColor(item.publisherName),
-    [item.publisherName]
+    [item.publisherName],
   );
 
   return (
@@ -262,26 +254,58 @@ const ReviewNewsPage: React.FC = () => {
 
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
-  const pageSize = 10;
+  const pageSize = 5;
 
   const fetchNews = async (page = 1) => {
     setLoading(true);
     setError(null);
 
     try {
-      const response = await axiosInstance.get(GET_URL, {
-        params: { page, limit: pageSize },
+      const offset = (page - 1) * pageSize;
+      const response = await axiosInstance.get(GET_PENDING_URL, {
+        params: { limit: pageSize, offset },
       });
 
       const payload = response.data;
-      const arr: ApiItem[] = payload?.data ?? [];
-      setNews(arr.map(mapApiToNewsItem));
+      // New API returns { success: true, data: [...] }
+      const rawNewsArray: RawNewsItem[] = payload?.data ?? [];
 
-      const pagination = payload?.pagination;
-      setCurrentPage(pagination?.currentPage || 1);
-      setTotalPages(pagination?.totalPages || 1);
+      const mappedNews = rawNewsArray.map(
+        (raw): NewsItem => ({
+          id: raw.rawNewsId,
+          title: raw.newsDetails?.title || raw.title || "Untitled News",
+          summary:
+            raw.newsDetails?.content || raw.content || "No summary available",
+          publisherName:
+            raw.newsDetails?.publisher_name || raw.category || "Unknown",
+          imageLink: raw.newsDetails?.thumbnail || null,
+          timeAgo: raw.createdAt
+            ? new Date(raw.createdAt).toLocaleString()
+            : "Just now",
+          category: raw.category || "Marketing",
+          dateOfNews:
+            raw.newsDetails?.date_of_news ||
+            raw.newsDate ||
+            raw.createdAt ||
+            "",
+          source: raw.url || "",
+          content: raw.newsDetails?.content || raw.content || "",
+        }),
+      );
+
+      setNews(mappedNews);
+      setCurrentPage(page);
+
+      // If we got less than pageSize items, we're on the last page
+      if (rawNewsArray.length < pageSize) {
+        const calculatedTotal = offset + rawNewsArray.length;
+        setTotalPages(Math.ceil(calculatedTotal / pageSize));
+      } else {
+        // Estimate there might be more pages
+        // We'll know we're at the end when we get less than pageSize items
+        setTotalPages(page + 1);
+      }
     } catch (err) {
-      console.error("Fetch news error:", err);
       const error = err as AxiosError<{ message?: string }>;
 
       if (error.response?.status === 401) {
@@ -290,15 +314,13 @@ const ReviewNewsPage: React.FC = () => {
 
       setNews([]);
       const message =
-        error.response?.data?.message || error.message || "Failed to load news";
+        error.response?.data?.message ||
+        error.message ||
+        "Failed to load pending news";
       setError(message);
     } finally {
       setLoading(false);
     }
-  };
-
-  const deleteNews = async (newsId: string) => {
-    await axiosInstance.delete(`${DELETE_BASE}/${newsId}`);
   };
 
   useEffect(() => {
@@ -308,66 +330,43 @@ const ReviewNewsPage: React.FC = () => {
   const handleApprove = async (item: NewsItem) => {
     if (actionStatus[item.id] === "loading") return;
 
-    setActionStatus((s) => ({ ...s, [item.id]: "loading" }));
+    // Show notification that AI will process this news
+    toast("AI-Enhanced Content", {
+      duration: 3000,
+      icon: "✨",
+    });
 
-    try {
-      const response = await axiosInstance.post(SUMMARIZE_URL, {
-        newsId: item.id,
-      });
-
-      const data = response.data;
-
-      const enrichedItem = {
-        ...item,
-        title: data.newsData.title || item.title,
-        summary: data.newsData.summary || "No summary",
-        content: data.newsData.newsDetails?.content || item.summary,
-        imageLink: data.newsData.thumbnail || item.imageLink || null,
-        source: data.newsData.url || item.source,
-        category: data.newsData.category || "General",
-        dateOfNews: data.newsData.newsDetails?.date || item.dateOfNews,
-        scoring: 8,
-        publisherName: item.publisherName || "Unknown",
-      };
-
-      setActionStatus((s) => ({ ...s, [item.id]: "approved" }));
-
-      toast.success("AI Summary Ready!", {
-        duration: 3000,
-        position: "top-center",
-        style: { marginTop: "5rem" },
-      });
-
-      navigate("/post-news", {
-        state: {
-          item: enrichedItem,
-          isNewFromReview: true,
-          reviewNewsId: enrichedItem?.id,
+    // Just navigate to post form with the raw news data
+    // The approval and AI processing will happen when user submits the form
+    navigate("/post-news", {
+      state: {
+        item: {
+          title: item.title,
+          summary: item.summary,
+          content: item.content,
+          imageLink: item.imageLink,
+          source: item.source,
+          category: item.category,
+          dateOfNews: item.dateOfNews,
+          publisherName: item.publisherName,
         },
-      });
-    } catch (err) {
-      setActionStatus((s) => ({ ...s, [item.id]: "idle" }));
-      const error = err as AxiosError<{ message?: string }>;
-
-      if (error.response?.status === 401) {
-        return;
-      }
-
-      const message =
-        error.response?.data?.message ||
-        error.message ||
-        "Failed to process article";
-      toast.error(message);
-    }
+        isNewFromReview: true,
+        reviewNewsId: item.id,
+        needsApproval: true, // Flag to indicate this needs approval before posting
+        fromReviewNews: true, // Track that we came from review page
+      },
+    });
   };
 
   const handleReject = async (id: string) => {
     if (actionStatus[id] === "loading") return;
     setActionStatus((s) => ({ ...s, [id]: "loading" }));
     try {
-      await deleteNews(id);
+      // Call new reject API with rawNewsId in URL
+      await axiosInstance.delete(`${REJECT_URL}/${id}`);
+
       setActionStatus((s) => ({ ...s, [id]: "rejected" }));
-      toast.error("News rejected", {
+      toast.error("News rejected and deleted", {
         icon: <CancelIcon sx={{ color: "#ef4444" }} />,
       });
 
@@ -463,9 +462,56 @@ const ReviewNewsPage: React.FC = () => {
       </Box>
 
       {news.length === 0 ? (
-        <Typography align="center" color="text.secondary" variant="h6">
-          No news available
-        </Typography>
+        <Box
+          sx={{
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            minHeight: "60vh",
+            textAlign: "center",
+            px: 3,
+          }}
+        >
+          <Box
+            sx={{
+              width: 120,
+              height: 120,
+              borderRadius: "50%",
+              background: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              mb: 3,
+              boxShadow: "0 8px 24px rgba(102, 126, 234, 0.3)",
+            }}
+          >
+            <InboxIcon sx={{ fontSize: 60, color: "white" }} />
+          </Box>
+          <Typography
+            variant="h4"
+            sx={{
+              fontWeight: 700,
+              color: "#111827",
+              mb: 1.5,
+              fontFamily: "'Poppins', sans-serif",
+            }}
+          >
+            All Caught Up!
+          </Typography>
+          <Typography
+            variant="body1"
+            sx={{
+              color: "#6b7280",
+              maxWidth: 400,
+              lineHeight: 1.6,
+              fontSize: "1.05rem",
+            }}
+          >
+            There are no pending news items to review at the moment. Check back
+            later for new submissions.
+          </Typography>
+        </Box>
       ) : (
         <>
           <Box

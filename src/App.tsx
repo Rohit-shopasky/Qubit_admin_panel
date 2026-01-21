@@ -5,6 +5,7 @@ import Login from "./pages/Login";
 import PostForm from "./pages/PostForm";
 import ViewAllNews from "./pages/ViewAllNews";
 import ReviewNewsPage from "./pages/ReviewNewsPage";
+import TagForm from "./pages/TagForm";
 import ProtectedRoute from "./components/ProtectedRoute";
 import { RootRedirect } from "./components/RootRedirect";
 
@@ -36,6 +37,14 @@ const App: React.FC = () => {
           element={
             <ProtectedRoute>
               <ViewAllNews />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/create-tag"
+          element={
+            <ProtectedRoute>
+              <TagForm />
             </ProtectedRoute>
           }
         />

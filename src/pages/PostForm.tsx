@@ -1,9 +1,9 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useState, useMemo } from "react";
 import { useForm, type SubmitHandler, type Resolver } from "react-hook-form";
 import { yupResolver } from "@hookform/resolvers/yup";
 import { newsSchema } from "../utils/validationSchema";
 import { useNavigate, useLocation } from "react-router-dom";
-import type { NewsItem } from "../types/news";
+import type { NewsItem, Category, Tag } from "../types/news";
 import {
   TextField,
   Button,
@@ -14,6 +14,11 @@ import {
   Box,
   Divider,
   Chip,
+  MenuItem,
+  Select,
+  FormControl,
+  FormHelperText,
+  OutlinedInput,
 } from "@mui/material";
 import { FiArrowRight } from "react-icons/fi";
 import toast, { Toaster } from "react-hot-toast";
@@ -42,23 +47,22 @@ const fields: readonly Field[] = [
     multiline: true,
     rows: 3,
   },
-  { name: "source", label: "Source", placeholder: "Enter source name" },
   {
-    name: "imageLink",
-    label: "Image URL (optional)",
-    placeholder: "Image link (e.g., https://example.com/image.jpg)",
+    name: "source",
+    label: "Source URL",
+    placeholder: "https://example.com/original-article",
     type: "url",
   },
-  { name: "category", label: "Category", placeholder: "Enter Category" },
   {
-    name: "subCategory",
-    label: "Sub-Category",
-    placeholder: "Enter sub-category",
+    name: "imageLink",
+    label: "Image URL",
+    placeholder: "https://example.com/image.jpg",
+    type: "url",
   },
   {
     name: "typeOfNews",
     label: "Type",
-    placeholder: "e.g. Article, Blog, Trending, News",
+    placeholder: "e.g. Breaking News, Article, Blog, Trending",
   },
   {
     name: "publisherName",
@@ -68,16 +72,16 @@ const fields: readonly Field[] = [
   {
     name: "dateOfNews",
     label: "Date",
-    placeholder: "2025-11-09",
+    placeholder: "2026-01-04",
     type: "date",
   },
   {
     name: "scoring",
-    label: "Score *",
-    placeholder: "Rate the article's credibility (1-10)",
+    label: "Score",
+    placeholder: "Rate the article's credibility (1-100)",
     type: "number",
     min: 1,
-    max: 10,
+    max: 100,
   },
   {
     name: "content",
@@ -90,11 +94,20 @@ const fields: readonly Field[] = [
 
 const API_URL = import.meta.env.VITE_POST_NEWS_API_URL;
 const UPDATE_API = import.meta.env.VITE_UPDATE_NEWS_API_URL;
-const DELETE_BASE = import.meta.env.VITE_DELETE_REVIEW_NEWS_API_URL;
+const CATEGORIES_API = import.meta.env.VITE_GET_CATEGORIES_API_URL;
+const REJECT_API = import.meta.env.VITE_REJECT_NEWS_API_URL;
+const APPROVE_URL = import.meta.env.VITE_APPROVE_NEWS_API_URL;
+const TAGS_API = import.meta.env.VITE_GET_TAGS_API_URL;
 
 const PostForm: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
+
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [loadingCategories, setLoadingCategories] = useState(false);
+  const [tags, setTags] = useState<Tag[]>([]);
+  const [loadingTags, setLoadingTags] = useState(false);
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
 
   const {
     register,
@@ -102,63 +115,255 @@ const PostForm: React.FC = () => {
     formState: { errors, isSubmitting },
     reset,
     setValue,
+    watch,
   } = useForm<FormData>({
     resolver: yupResolver(newsSchema) as Resolver<FormData>,
   });
 
   const item = location.state?.item as NewsItem | undefined;
   const isNewFromReview = location.state?.isNewFromReview === true;
+  const fromViewAll = location.state?.fromViewAll === true;
+  const fromReviewNews = location.state?.fromReviewNews === true;
 
   const isEditMode = Boolean(item) && !isNewFromReview;
 
-  useEffect(() => {
-    if (!item) return;
-    fields.forEach((field) => {
-      const key = field.name;
-      const value = item[key as keyof NewsItem];
+  const categoryId = watch("categoryId");
 
-      if (value != null && value !== "") {
-        if (key === "scoring") {
-          const num = Number(value);
-          setValue(key, Number.isNaN(num) ? 7 : num);
+  // Fetch categories with subcategories on mount with retry logic
+  useEffect(() => {
+    const fetchCategories = async (retryCount = 0) => {
+      setLoadingCategories(true);
+      try {
+        const response = await axiosInstance.get(CATEGORIES_API);
+        const categoriesData = response.data?.data || response.data || [];
+        setCategories(categoriesData);
+        setLoadingCategories(false);
+      } catch {
+        // Retry logic - retry up to 2 times
+        if (retryCount < 2) {
+          setTimeout(
+            () => {
+              fetchCategories(retryCount + 1);
+            },
+            1000 * (retryCount + 1),
+          ); // Exponential backoff: 1s, 2s
         } else {
-          setValue(key, String(value));
+          // Only show error after all retries failed
+          toast.error("Failed to load categories. Please refresh the page.");
+          setLoadingCategories(false);
+          setCategories([]); // Set empty array so form still works
         }
       }
-    });
+    };
+    fetchCategories();
+  }, []);
 
+  // Fetch tags on mount with retry logic
+  useEffect(() => {
+    const fetchTags = async (retryCount = 0) => {
+      setLoadingTags(true);
+      try {
+        const response = await axiosInstance.get(TAGS_API, {
+          timeout: 10000, // 10 second timeout
+        });
+        const tagsData = response.data || [];
+
+        // Handle different response structures
+        const dataArray = Array.isArray(tagsData)
+          ? tagsData
+          : tagsData.data || tagsData.tags || [];
+
+        // Filter only active tags
+        const activeTags = dataArray.filter((tag: Tag) => tag.isActive);
+        setTags(activeTags);
+        setLoadingTags(false);
+      } catch {
+        // Retry logic - retry up to 2 times
+        if (retryCount < 2) {
+          setTimeout(
+            () => {
+              fetchTags(retryCount + 1);
+            },
+            1000 * (retryCount + 1),
+          ); // Exponential backoff: 1s, 2s
+        } else {
+          // Only show error after all retries failed
+          toast.error(
+            "Failed to load tags. You can still post without selecting tags.",
+          );
+          setLoadingTags(false);
+          setTags([]); // Set empty array so form still works
+        }
+      }
+    };
+    fetchTags();
+  }, []);
+
+  // Memoize filtered subcategories for better performance
+  const filteredSubCategories = useMemo(() => {
+    if (!categoryId) return [];
+    const selectedCategory = categories.find(
+      (cat) => cat.categoryId === categoryId,
+    );
+    return selectedCategory?.subCategories || [];
+  }, [categoryId, categories]);
+
+  useEffect(() => {
+    if (!item) return;
+
+    // Set categoryId and subCategoryId
+    if (item.categoryId) {
+      setValue("categoryId", item.categoryId);
+    }
+    if (item.subCategoryId) {
+      setValue("subCategoryId", item.subCategoryId);
+    }
+
+    // Set title
+    if (item.title) {
+      setValue("title", item.title);
+    }
+
+    // Set summary
+    if (item.summary) {
+      setValue("summary", item.summary);
+    }
+
+    // Set source
+    if (item.source) {
+      setValue("source", item.source);
+    }
+
+    // Set imageLink
+    if (item.imageLink) {
+      setValue("imageLink", item.imageLink);
+    }
+
+    // Set typeOfNews
+    if (item.typeOfNews) {
+      setValue("typeOfNews", item.typeOfNews);
+    }
+
+    // Set publisherName
+    if (item.publisherName) {
+      setValue("publisherName", item.publisherName);
+    }
+
+    // Set dateOfNews
+    if (item.dateOfNews) {
+      // Convert ISO date to YYYY-MM-DD format for date input
+      const dateStr = item.dateOfNews.split("T")[0];
+      setValue("dateOfNews", dateStr);
+    }
+
+    // Set scoring
+    if (item.scoring != null) {
+      const num = Number(item.scoring);
+      setValue("scoring", Number.isNaN(num) ? 1 : num);
+    }
+
+    // Set content
     if (item.content) {
       setValue("content", item.content);
     }
 
-    if (item.imageLink) {
-      setValue("imageLink", item.imageLink);
+    // Set tags as comma-separated string
+    if (item.tags && Array.isArray(item.tags)) {
+      setValue("tags", item.tags.join(", "));
+      setSelectedTags(item.tags);
     }
   }, [item, setValue]);
 
   const onSubmit: SubmitHandler<FormData> = async (data) => {
     try {
-      const scoring = Math.round(Number(data.scoring));
-      if (isNaN(scoring) || scoring < 1 || scoring > 10) {
-        toast.error("Score must be a whole number from 1 to 10");
+      const scoring = parseInt(String(data.scoring), 10);
+      if (isNaN(scoring) || scoring < 1 || scoring > 100) {
+        toast.error("Score must be a whole number from 1 to 100");
+        return;
+      }
+
+      const reviewNewsId = location.state?.reviewNewsId;
+      const needsApproval = location.state?.needsApproval === true;
+
+      // If this news needs approval, call the approve API first
+      let enrichedData = data;
+      if (needsApproval && reviewNewsId) {
+        try {
+          toast.loading("Processing with AI...", { id: "approval" });
+          const approveResponse = await axiosInstance.post(
+            `${APPROVE_URL}/${reviewNewsId}`,
+          );
+
+          const aiData = approveResponse.data?.data || approveResponse.data;
+
+          // Update form data with AI-enriched data
+          enrichedData = {
+            ...data,
+            title: aiData.title || data.title,
+            summary: aiData.content || data.summary,
+            content: aiData.content || data.content,
+            categoryId: data.categoryId,
+            subCategoryId: data.subCategoryId,
+            scoring: scoring,
+            tags: data.tags,
+            publisherName:
+              aiData.publisherName ||
+              aiData.publisher_name ||
+              data.publisherName,
+            typeOfNews: aiData.typeOfBit || data.typeOfNews,
+            imageLink: aiData.thumbnail || data.imageLink,
+            source: aiData.url || data.source,
+            dateOfNews:
+              aiData.date_of_news || aiData.dateOfNews || data.dateOfNews,
+          };
+
+          toast.success("AI processing complete!", { id: "approval" });
+        } catch (error) {
+          console.error("AI approval failed:", error);
+          toast.error("Failed to process with AI. Posting with current data.", {
+            id: "approval",
+          });
+          // Continue with posting even if approval fails
+        }
+      }
+
+      // Use selected tags array, fallback to empty array if none selected
+      const tagsArray = selectedTags.length > 0 ? selectedTags : [];
+
+      // Validate and format date
+      let formattedDate: string;
+      try {
+        const dateObj = new Date(enrichedData.dateOfNews);
+        if (isNaN(dateObj.getTime())) {
+          throw new Error("Invalid date");
+        }
+        formattedDate = dateObj.toISOString();
+      } catch {
+        toast.error("Invalid date format");
         return;
       }
 
       const payload = {
-        title: data.title,
-        summary: data.summary,
-        source: data.source,
-        category: data.category,
-        subCategory: data.subCategory,
-        typeOfNews: data.typeOfNews,
-        publisherName: data.publisherName,
-        dateOfNews: data.dateOfNews,
-        scoring,
-        content: data.content,
-        ...(data.imageLink && { imageLink: data.imageLink }),
+        content: enrichedData.content,
+        source: enrichedData.source,
+        language: "en",
+        categoryId: Number(enrichedData.categoryId),
+        subCategoryId: Number(enrichedData.subCategoryId),
+        typeOfNews: enrichedData.typeOfNews,
+        scoring:
+          typeof enrichedData.scoring === "number"
+            ? enrichedData.scoring
+            : scoring,
+        isPublished: true,
+        title: enrichedData.title,
+        summary: enrichedData.summary,
+        imageLink: enrichedData.imageLink || null,
+        dateOfNews: formattedDate,
+        publisherName: enrichedData.publisherName?.trim() || null,
+        tags: tagsArray,
       };
 
-      const url = isEditMode ? `${UPDATE_API}/${item!.id}` : API_URL;
+      const url = isEditMode ? `${UPDATE_API}/${item!.newsId}` : API_URL;
 
       await axiosInstance({
         method: isEditMode ? "PUT" : "POST",
@@ -167,16 +372,24 @@ const PostForm: React.FC = () => {
       });
 
       toast.success(isEditMode ? "Updated!" : "Posted!");
-      if (!isEditMode) reset();
 
-      const reviewNewsId = location.state?.reviewNewsId;
-      if (reviewNewsId) {
-        await axiosInstance.delete(
-          `${DELETE_BASE}/${encodeURIComponent(reviewNewsId)}`
-        );
+      // Delete the pending news after successful posting (only if it came from review)
+      if (reviewNewsId && !isEditMode) {
+        try {
+          await axiosInstance.delete(`${REJECT_API}/${reviewNewsId}`);
+        } catch {
+          // Silent fail - main action (posting) was successful
+        }
       }
 
-      navigate("/news", { replace: true });
+      if (!isEditMode) reset();
+
+      // Navigate back to the appropriate page based on where the user came from
+      if (fromReviewNews) {
+        navigate("/review-news", { replace: true });
+      } else {
+        navigate("/news", { replace: true });
+      }
     } catch (err) {
       const error = err as import("axios").AxiosError<{ message?: string }>;
       const msg =
@@ -186,7 +399,7 @@ const PostForm: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen flex justify-center items-center bg-gradient-to-br from-sky-50 via-indigo-50 to-blue-100 py-20 px-6 relative overflow-hidden">
+    <div className="min-h-screen flex justify-center items-center bg-linear-to-br from-sky-50 via-indigo-50 to-blue-100 py-20 px-6 relative overflow-hidden">
       <div className="absolute top-10 left-20 w-64 h-64 bg-indigo-400/15 rounded-full blur-3xl" />
       <div className="absolute bottom-10 right-20 w-72 h-72 bg-sky-300/20 rounded-full blur-3xl" />
 
@@ -218,7 +431,6 @@ const PostForm: React.FC = () => {
                   ? "Update the article details"
                   : "Add a new article"}
               </Typography>
-
               <div
                 style={{
                   width: "90px",
@@ -229,11 +441,10 @@ const PostForm: React.FC = () => {
                   margin: "8px auto 0",
                 }}
               />
-
               {isNewFromReview && (
                 <Box sx={{ mt: 3, mb: 2, textAlign: "center" }}>
                   <Chip
-                    label="AI Ready - Just Review & Post"
+                    label="✨ AI-Enhanced Content"
                     color="success"
                     size="medium"
                     sx={{
@@ -267,72 +478,372 @@ const PostForm: React.FC = () => {
               onSubmit={handleSubmit(onSubmit)}
               className="grid grid-cols-1 sm:grid-cols-2 gap-6"
             >
-              {fields.map((field) => {
-                const isMultiline = field.multiline === true;
-                const isNumber = field.type === "number";
+              {/* Title Field */}
+              <div className="sm:col-span-2 flex flex-col gap-1">
+                <Typography
+                  variant="body2"
+                  sx={{
+                    color: "#1e293b",
+                    fontWeight: 600,
+                    mb: "4px",
+                  }}
+                >
+                  Title
+                </Typography>
+                <TextField
+                  placeholder="Enter title"
+                  fullWidth
+                  variant="outlined"
+                  error={!!errors.title}
+                  helperText={errors.title?.message}
+                  {...register("title")}
+                  sx={{
+                    "& .MuiOutlinedInput-root": {
+                      borderRadius: "12px",
+                      backgroundColor: "#f8fafc",
+                      color: "#0f172a",
+                      caretColor: "#0f172a",
+                      transition: "all 0.3s ease",
+                      "& fieldset": {
+                        borderColor: "#cbd5e1",
+                      },
+                      "&:hover fieldset": { borderColor: "#818cf8" },
+                      "&.Mui-focused fieldset": {
+                        borderColor: "#6366f1",
+                        boxShadow: "0 0 10px rgba(99,102,241,0.25)",
+                      },
+                    },
+                    "& input::placeholder": {
+                      color: "#94a3b8",
+                    },
+                  }}
+                />
+              </div>
 
-                return (
-                  <div
-                    key={field.name}
-                    className={`flex flex-col gap-1 ${
-                      isMultiline ? "sm:col-span-2" : ""
-                    }`}
+              {/* Summary Field */}
+              <div className="sm:col-span-2 flex flex-col gap-1">
+                <Typography
+                  variant="body2"
+                  sx={{
+                    color: "#1e293b",
+                    fontWeight: 600,
+                    mb: "4px",
+                  }}
+                >
+                  Summary
+                </Typography>
+                <TextField
+                  placeholder="Write a short summary"
+                  multiline
+                  rows={3}
+                  fullWidth
+                  variant="outlined"
+                  error={!!errors.summary}
+                  helperText={errors.summary?.message}
+                  {...register("summary")}
+                  sx={{
+                    "& .MuiOutlinedInput-root": {
+                      borderRadius: "12px",
+                      backgroundColor: "#f8fafc",
+                      color: "#0f172a",
+                      caretColor: "#0f172a",
+                      transition: "all 0.3s ease",
+                      "& fieldset": {
+                        borderColor: "#cbd5e1",
+                      },
+                      "&:hover fieldset": { borderColor: "#818cf8" },
+                      "&.Mui-focused fieldset": {
+                        borderColor: "#6366f1",
+                        boxShadow: "0 0 10px rgba(99,102,241,0.25)",
+                      },
+                    },
+                    "& textarea::placeholder": {
+                      color: "#94a3b8",
+                    },
+                  }}
+                />
+              </div>
+
+              {/* Category Dropdown */}
+              <div className="flex flex-col gap-1">
+                <Typography
+                  variant="body2"
+                  sx={{
+                    color: "#1e293b",
+                    fontWeight: 600,
+                    mb: "4px",
+                  }}
+                >
+                  Category
+                </Typography>
+                <FormControl
+                  fullWidth
+                  error={!!errors.categoryId}
+                  sx={{
+                    "& .MuiOutlinedInput-root": {
+                      borderRadius: "12px",
+                      backgroundColor: "#f8fafc",
+                      color: "#0f172a",
+                      "& fieldset": { borderColor: "#cbd5e1" },
+                      "&:hover fieldset": { borderColor: "#818cf8" },
+                      "&.Mui-focused fieldset": {
+                        borderColor: "#6366f1",
+                        boxShadow: "0 0 10px rgba(99,102,241,0.25)",
+                      },
+                    },
+                  }}
+                >
+                  <Select
+                    value={categoryId || ""}
+                    onChange={(e) => {
+                      const value = Number(e.target.value);
+                      setValue("categoryId", value, { shouldValidate: true });
+                      setValue("subCategoryId", 0); // Reset subcategory
+                    }}
+                    displayEmpty
+                    disabled={loadingCategories}
                   >
-                    <Typography
-                      variant="body2"
-                      sx={{
-                        color: "#1e293b",
-                        fontWeight: 600,
-                        mb: "4px",
-                      }}
-                    >
-                      {field.label}
-                    </Typography>
+                    <MenuItem value="" disabled>
+                      {loadingCategories ? "Loading..." : "Select Category"}
+                    </MenuItem>
+                    {categories.map((cat) => (
+                      <MenuItem key={cat.categoryId} value={cat.categoryId}>
+                        {cat.name}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                  {errors.categoryId && (
+                    <FormHelperText>{errors.categoryId.message}</FormHelperText>
+                  )}
+                </FormControl>
+              </div>
 
-                    <TextField
-                      type={field.type || "text"}
-                      placeholder={field.placeholder}
-                      multiline={isMultiline}
-                      rows={isMultiline ? field.rows : undefined}
-                      fullWidth
-                      variant="outlined"
-                      error={!!errors[field.name]}
-                      helperText={errors[field.name]?.message}
-                      inputProps={
-                        isNumber
-                          ? {
-                              min: field.min,
-                              max: field.max,
-                              step: 1,
-                              inputMode: "numeric",
-                              pattern: "[0-9]*",
-                            }
-                          : undefined
-                      }
-                      {...register(field.name as keyof FormData)}
-                      sx={{
-                        "& .MuiOutlinedInput-root": {
-                          borderRadius: "12px",
-                          backgroundColor: "#f8fafc",
-                          color: "#0f172a",
-                          transition: "all 0.3s ease",
-                          "& fieldset": {
-                            borderColor: "#cbd5e1",
+              {/* Sub-Category Dropdown */}
+              <div className="flex flex-col gap-1">
+                <Typography
+                  variant="body2"
+                  sx={{
+                    color: "#1e293b",
+                    fontWeight: 600,
+                    mb: "4px",
+                  }}
+                >
+                  Sub-Category
+                </Typography>
+                <FormControl
+                  fullWidth
+                  error={!!errors.subCategoryId}
+                  sx={{
+                    "& .MuiOutlinedInput-root": {
+                      borderRadius: "12px",
+                      backgroundColor: "#f8fafc",
+                      color: "#0f172a",
+                      "& fieldset": { borderColor: "#cbd5e1" },
+                      "&:hover fieldset": { borderColor: "#818cf8" },
+                      "&.Mui-focused fieldset": {
+                        borderColor: "#6366f1",
+                        boxShadow: "0 0 10px rgba(99,102,241,0.25)",
+                      },
+                    },
+                  }}
+                >
+                  <Select
+                    value={watch("subCategoryId") || ""}
+                    onChange={(e) =>
+                      setValue("subCategoryId", Number(e.target.value), {
+                        shouldValidate: true,
+                      })
+                    }
+                    displayEmpty
+                    disabled={!categoryId || filteredSubCategories.length === 0}
+                  >
+                    <MenuItem value="" disabled>
+                      {!categoryId
+                        ? "Select category first"
+                        : filteredSubCategories.length === 0
+                          ? "No subcategories available"
+                          : "Select Sub-Category"}
+                    </MenuItem>
+                    {filteredSubCategories.map((subCat) => (
+                      <MenuItem
+                        key={subCat.subCategoryId}
+                        value={subCat.subCategoryId}
+                      >
+                        {subCat.name}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                  {errors.subCategoryId && (
+                    <FormHelperText>
+                      {errors.subCategoryId.message}
+                    </FormHelperText>
+                  )}
+                </FormControl>
+              </div>
+
+              {fields
+                .filter(
+                  (field) => field.name !== "title" && field.name !== "summary",
+                )
+                .map((field) => {
+                  const isMultiline = field.multiline === true;
+                  const isNumber = field.type === "number";
+
+                  return (
+                    <div
+                      key={field.name}
+                      className={`flex flex-col gap-1 ${
+                        isMultiline ? "sm:col-span-2" : ""
+                      }`}
+                    >
+                      <Typography
+                        variant="body2"
+                        sx={{
+                          color: "#1e293b",
+                          fontWeight: 600,
+                          mb: "4px",
+                        }}
+                      >
+                        {field.label}
+                      </Typography>
+
+                      <TextField
+                        type={field.type || "text"}
+                        placeholder={field.placeholder}
+                        multiline={isMultiline}
+                        rows={isMultiline ? field.rows : undefined}
+                        fullWidth
+                        variant="outlined"
+                        error={!!errors[field.name]}
+                        helperText={errors[field.name]?.message}
+                        inputProps={
+                          isNumber
+                            ? {
+                                min: field.min,
+                                max: field.max,
+                                step: 1,
+                                inputMode: "numeric",
+                                pattern: "[0-9]*",
+                              }
+                            : undefined
+                        }
+                        {...register(field.name as keyof FormData)}
+                        sx={{
+                          "& .MuiOutlinedInput-root": {
+                            borderRadius: "12px",
+                            backgroundColor: "#f8fafc",
+                            color: "#0f172a",
+                            caretColor: "#0f172a",
+                            transition: "all 0.3s ease",
+                            "& fieldset": {
+                              borderColor: "#cbd5e1",
+                            },
+                            "&:hover fieldset": { borderColor: "#818cf8" },
+                            "&.Mui-focused fieldset": {
+                              borderColor: "#6366f1",
+                              boxShadow: "0 0 10px rgba(99,102,241,0.25)",
+                            },
                           },
-                          "&:hover fieldset": { borderColor: "#818cf8" },
-                          "&.Mui-focused fieldset": {
-                            borderColor: "#6366f1",
-                            boxShadow: "0 0 10px rgba(99,102,241,0.25)",
+                          "& input::placeholder, & textarea::placeholder": {
+                            color: "#94a3b8",
                           },
-                        },
-                        "& input::placeholder, & textarea::placeholder": {
-                          color: "#94a3b8",
-                        },
-                      }}
-                    />
-                  </div>
-                );
-              })}
+                        }}
+                      />
+                    </div>
+                  );
+                })}
+
+              {/* Tags Field - Multi-Select */}
+              <div className="sm:col-span-2 flex flex-col gap-1">
+                <Typography
+                  variant="body2"
+                  sx={{
+                    color: "#1e293b",
+                    fontWeight: 600,
+                    mb: "4px",
+                  }}
+                >
+                  Tags *
+                </Typography>
+                <FormControl
+                  fullWidth
+                  error={!!errors.tags}
+                  sx={{
+                    "& .MuiOutlinedInput-root": {
+                      borderRadius: "12px",
+                      backgroundColor: "#f8fafc",
+                      color: "#0f172a",
+                      "& fieldset": { borderColor: "#cbd5e1" },
+                      "&:hover fieldset": { borderColor: "#818cf8" },
+                      "&.Mui-focused fieldset": {
+                        borderColor: "#6366f1",
+                        boxShadow: "0 0 10px rgba(99,102,241,0.25)",
+                      },
+                    },
+                  }}
+                >
+                  <Select
+                    multiple
+                    value={selectedTags}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      const newTags =
+                        typeof value === "string"
+                          ? value.split(",")
+                          : (value as string[]);
+                      setSelectedTags(newTags);
+                      setValue("tags", newTags.join(", "), {
+                        shouldValidate: true,
+                      });
+                    }}
+                    input={<OutlinedInput />}
+                    renderValue={(selected) => (
+                      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
+                        {selected.map((value) => (
+                          <Chip
+                            key={value}
+                            label={value}
+                            size="small"
+                            sx={{
+                              backgroundColor: "#e0e7ff",
+                              color: "#4338ca",
+                              fontWeight: 500,
+                            }}
+                          />
+                        ))}
+                      </Box>
+                    )}
+                    disabled={loadingTags}
+                    displayEmpty
+                  >
+                    <MenuItem value="" disabled>
+                      {loadingTags ? "Loading tags..." : "Select tags"}
+                    </MenuItem>
+                    {tags.map((tag) => (
+                      <MenuItem
+                        key={tag.tagId}
+                        value={tag.name}
+                        sx={{
+                          backgroundColor: selectedTags.includes(tag.name)
+                            ? "#e0e7ff"
+                            : "transparent",
+                        }}
+                      >
+                        {tag.name}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                  {errors.tags ? (
+                    <FormHelperText error>{errors.tags.message}</FormHelperText>
+                  ) : (
+                    <FormHelperText sx={{ color: "#64748b" }}>
+                      {loadingTags
+                        ? "Loading available tags..."
+                        : "Select applicable tags"}
+                    </FormHelperText>
+                  )}
+                </FormControl>
+              </div>
 
               <div className="sm:col-span-2 mt-10 flex flex-col items-start gap-4">
                 <div>
@@ -366,8 +877,8 @@ const PostForm: React.FC = () => {
                         ? "Updating..."
                         : "Posting..."
                       : isEditMode
-                      ? "Update News"
-                      : "Post News"}
+                        ? "Update News"
+                        : "Post News"}
                   </Button>
                 </div>
 
