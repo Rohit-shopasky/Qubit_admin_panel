@@ -330,14 +330,10 @@ const ReviewNewsPage: React.FC = () => {
   const handleApprove = async (item: NewsItem) => {
     if (actionStatus[item.id] === "loading") return;
 
-    // Show notification that AI will process this news
-    toast("AI-Enhanced Content", {
-      duration: 3000,
-      icon: "✨",
-    });
+    setActionStatus((s) => ({ ...s, [item.id]: "loading" }));
 
-    // Just navigate to post form with the raw news data
-    // The approval and AI processing will happen when user submits the form
+    // Navigate to post form - AI processing will happen there
+    // This prevents the pending news from being deleted before the user actually posts
     navigate("/post-news", {
       state: {
         item: {
@@ -350,10 +346,9 @@ const ReviewNewsPage: React.FC = () => {
           dateOfNews: item.dateOfNews,
           publisherName: item.publisherName,
         },
-        isNewFromReview: true,
+        needsAiEnhancement: true, // Flag to trigger AI processing in PostForm
         reviewNewsId: item.id,
-        needsApproval: true, // Flag to indicate this needs approval before posting
-        fromReviewNews: true, // Track that we came from review page
+        fromReviewNews: true,
       },
     });
   };
@@ -366,8 +361,10 @@ const ReviewNewsPage: React.FC = () => {
       await axiosInstance.delete(`${REJECT_URL}/${id}`);
 
       setActionStatus((s) => ({ ...s, [id]: "rejected" }));
-      toast.error("News rejected and deleted", {
-        icon: <CancelIcon sx={{ color: "#ef4444" }} />,
+
+      toast.success("News rejected and deleted", {
+        duration: 2000,
+        icon: "🗑️",
       });
 
       setTimeout(() => {
@@ -381,7 +378,9 @@ const ReviewNewsPage: React.FC = () => {
     } catch (err: unknown) {
       setActionStatus((s) => ({ ...s, [id]: "idle" }));
       const msg = err instanceof Error ? err.message : "Failed to reject news";
-      toast.error(msg);
+      toast.error(msg, {
+        duration: 3000,
+      });
     }
   };
 

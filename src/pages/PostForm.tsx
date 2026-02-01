@@ -108,6 +108,8 @@ const PostForm: React.FC = () => {
   const [tags, setTags] = useState<Tag[]>([]);
   const [loadingTags, setLoadingTags] = useState(false);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [aiEnhanced, setAiEnhanced] = useState(false);
+  const [aiProcessing, setAiProcessing] = useState(false);
 
   const {
     register,
@@ -121,11 +123,10 @@ const PostForm: React.FC = () => {
   });
 
   const item = location.state?.item as NewsItem | undefined;
-  const isNewFromReview = location.state?.isNewFromReview === true;
-  const fromViewAll = location.state?.fromViewAll === true;
+  const needsAiEnhancement = location.state?.needsAiEnhancement === true;
   const fromReviewNews = location.state?.fromReviewNews === true;
 
-  const isEditMode = Boolean(item) && !isNewFromReview;
+  const isEditMode = Boolean(item) && !needsAiEnhancement;
 
   const categoryId = watch("categoryId");
 
@@ -188,9 +189,7 @@ const PostForm: React.FC = () => {
           ); // Exponential backoff: 1s, 2s
         } else {
           // Only show error after all retries failed
-          toast.error(
-            "Failed to load tags. You can still post without selecting tags.",
-          );
+          toast.error("Failed to load tags. Refresh the page.");
           setLoadingTags(false);
           setTags([]); // Set empty array so form still works
         }
@@ -198,6 +197,76 @@ const PostForm: React.FC = () => {
     };
     fetchTags();
   }, []);
+
+  // AI Enhancement Effect - runs when component loads with needsAiEnhancement flag
+  useEffect(() => {
+    const enhanceWithAi = async () => {
+      if (
+        !needsAiEnhancement ||
+        !location.state?.reviewNewsId ||
+        aiProcessing ||
+        aiEnhanced // Don't run again if already enhanced
+      ) {
+        return;
+      }
+
+      setAiProcessing(true);
+      const reviewNewsId = location.state.reviewNewsId;
+
+      try {
+        toast.loading("Processing with AI...", {
+          id: "ai-enhance",
+          duration: Infinity,
+        });
+
+        const approveResponse = await axiosInstance.post(
+          `${APPROVE_URL}/${reviewNewsId}`,
+        );
+
+        const aiData = approveResponse.data?.data || approveResponse.data;
+
+        // Update form with AI-enhanced data
+        if (aiData.title) setValue("title", aiData.title);
+        if (aiData.content) {
+          setValue("summary", aiData.content);
+          setValue("content", aiData.content);
+        }
+        if (aiData.thumbnail) setValue("imageLink", aiData.thumbnail);
+        if (aiData.url) setValue("source", aiData.url);
+        if (aiData.date_of_news || aiData.dateOfNews) {
+          const dateStr = (aiData.date_of_news || aiData.dateOfNews).split(
+            "T",
+          )[0];
+          setValue("dateOfNews", dateStr);
+        }
+        if (aiData.publisherName || aiData.publisher_name) {
+          setValue(
+            "publisherName",
+            aiData.publisherName || aiData.publisher_name,
+          );
+        }
+        if (aiData.typeOfBit) setValue("typeOfNews", aiData.typeOfBit);
+
+        setAiEnhanced(true);
+        toast.success("AI processing complete!", {
+          id: "ai-enhance",
+          duration: 2000,
+        });
+      } catch (error) {
+        console.error("AI enhancement failed:", error);
+        toast.error("Failed to enhance with AI. Using original data.", {
+          id: "ai-enhance",
+          duration: 3000,
+        });
+        setAiEnhanced(false);
+      } finally {
+        setAiProcessing(false);
+      }
+    };
+
+    enhanceWithAi();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [needsAiEnhancement, location.state?.reviewNewsId]);
 
   // Memoize filtered subcategories for better performance
   const filteredSubCategories = useMemo(() => {
@@ -283,49 +352,6 @@ const PostForm: React.FC = () => {
       }
 
       const reviewNewsId = location.state?.reviewNewsId;
-      const needsApproval = location.state?.needsApproval === true;
-
-      // If this news needs approval, call the approve API first
-      let enrichedData = data;
-      if (needsApproval && reviewNewsId) {
-        try {
-          toast.loading("Processing with AI...", { id: "approval" });
-          const approveResponse = await axiosInstance.post(
-            `${APPROVE_URL}/${reviewNewsId}`,
-          );
-
-          const aiData = approveResponse.data?.data || approveResponse.data;
-
-          // Update form data with AI-enriched data
-          enrichedData = {
-            ...data,
-            title: aiData.title || data.title,
-            summary: aiData.content || data.summary,
-            content: aiData.content || data.content,
-            categoryId: data.categoryId,
-            subCategoryId: data.subCategoryId,
-            scoring: scoring,
-            tags: data.tags,
-            publisherName:
-              aiData.publisherName ||
-              aiData.publisher_name ||
-              data.publisherName,
-            typeOfNews: aiData.typeOfBit || data.typeOfNews,
-            imageLink: aiData.thumbnail || data.imageLink,
-            source: aiData.url || data.source,
-            dateOfNews:
-              aiData.date_of_news || aiData.dateOfNews || data.dateOfNews,
-          };
-
-          toast.success("AI processing complete!", { id: "approval" });
-        } catch (error) {
-          console.error("AI approval failed:", error);
-          toast.error("Failed to process with AI. Posting with current data.", {
-            id: "approval",
-          });
-          // Continue with posting even if approval fails
-        }
-      }
 
       // Use selected tags array, fallback to empty array if none selected
       const tagsArray = selectedTags.length > 0 ? selectedTags : [];
@@ -333,7 +359,7 @@ const PostForm: React.FC = () => {
       // Validate and format date
       let formattedDate: string;
       try {
-        const dateObj = new Date(enrichedData.dateOfNews);
+        const dateObj = new Date(data.dateOfNews);
         if (isNaN(dateObj.getTime())) {
           throw new Error("Invalid date");
         }
@@ -344,22 +370,19 @@ const PostForm: React.FC = () => {
       }
 
       const payload = {
-        content: enrichedData.content,
-        source: enrichedData.source,
+        content: data.content,
+        source: data.source,
         language: "en",
-        categoryId: Number(enrichedData.categoryId),
-        subCategoryId: Number(enrichedData.subCategoryId),
-        typeOfNews: enrichedData.typeOfNews,
-        scoring:
-          typeof enrichedData.scoring === "number"
-            ? enrichedData.scoring
-            : scoring,
+        categoryId: Number(data.categoryId),
+        subCategoryId: Number(data.subCategoryId),
+        typeOfNews: data.typeOfNews,
+        scoring: typeof data.scoring === "number" ? data.scoring : scoring,
         isPublished: true,
-        title: enrichedData.title,
-        summary: enrichedData.summary,
-        imageLink: enrichedData.imageLink || null,
+        title: data.title,
+        summary: data.summary,
+        imageLink: data.imageLink || null,
         dateOfNews: formattedDate,
-        publisherName: enrichedData.publisherName?.trim() || null,
+        publisherName: data.publisherName?.trim() || null,
         tags: tagsArray,
       };
 
@@ -441,7 +464,7 @@ const PostForm: React.FC = () => {
                   margin: "8px auto 0",
                 }}
               />
-              {isNewFromReview && (
+              {aiEnhanced && (
                 <Box sx={{ mt: 3, mb: 2, textAlign: "center" }}>
                   <Chip
                     label="✨ AI-Enhanced Content"
