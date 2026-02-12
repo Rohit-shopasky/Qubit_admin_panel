@@ -750,7 +750,9 @@ const PostForm: React.FC = () => {
                               }
                             : undefined
                         }
-                        {...register(field.name as keyof FormData)}
+                        {...register(field.name as keyof FormData, {
+                          valueAsNumber: isNumber,
+                        })}
                         sx={{
                           "& .MuiOutlinedInput-root": {
                             borderRadius: "12px",
