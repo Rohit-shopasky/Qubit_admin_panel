@@ -276,8 +276,7 @@ const ReviewNewsPage: React.FC = () => {
           title: raw.newsDetails?.title || raw.title || "Untitled News",
           summary:
             raw.newsDetails?.content || raw.content || "No summary available",
-          publisherName:
-            raw.newsDetails?.publisher_name || raw.category || "Unknown",
+          publisherName: raw.newsDetails?.publisher_name || "Unknown",
           imageLink: raw.newsDetails?.thumbnail || null,
           timeAgo: raw.createdAt
             ? new Date(raw.createdAt).toLocaleString()
@@ -296,19 +295,18 @@ const ReviewNewsPage: React.FC = () => {
       setNews(mappedNews);
       setCurrentPage(page);
 
-      // If we got less than pageSize items, we're on the last page
+      // If we got fewer items than requested, we've reached the last page
       if (rawNewsArray.length < pageSize) {
-        const calculatedTotal = offset + rawNewsArray.length;
-        setTotalPages(Math.ceil(calculatedTotal / pageSize));
+        setTotalPages(page);
       } else {
-        // Estimate there might be more pages
-        // We'll know we're at the end when we get less than pageSize items
+        // We got a full page, so there's likely another page
         setTotalPages(page + 1);
       }
     } catch (err) {
       const error = err as AxiosError<{ message?: string }>;
 
       if (error.response?.status === 401) {
+        setError("Unauthorized. Please log in again.");
         return;
       }
 
@@ -330,7 +328,7 @@ const ReviewNewsPage: React.FC = () => {
   const handleApprove = async (item: NewsItem) => {
     if (actionStatus[item.id] === "loading") return;
 
-    setActionStatus((s) => ({ ...s, [item.id]: "loading" }));
+    // setActionStatus((s) => ({ ...s, [item.id]: "loading" }));
 
     // Navigate to post form - AI processing will happen there
     // This prevents the pending news from being deleted before the user actually posts
@@ -377,7 +375,10 @@ const ReviewNewsPage: React.FC = () => {
       }, 300);
     } catch (err: unknown) {
       setActionStatus((s) => ({ ...s, [id]: "idle" }));
-      const msg = err instanceof Error ? err.message : "Failed to reject news";
+      const error = err as AxiosError<{ message?: string }>;
+      const msg =
+        error.response?.data?.message ||
+        (err instanceof Error ? err.message : "Failed to reject news");
       toast.error(msg, {
         duration: 3000,
       });

@@ -122,6 +122,12 @@ const PostForm: React.FC = () => {
     resolver: yupResolver(newsSchema) as Resolver<FormData>,
   });
 
+  // Handle form reset including selectedTags
+  const handleFormReset = () => {
+    reset();
+    setSelectedTags([]);
+  };
+
   const item = location.state?.item as NewsItem | undefined;
   const needsAiEnhancement = location.state?.needsAiEnhancement === true;
   const fromReviewNews = location.state?.fromReviewNews === true;
@@ -211,7 +217,6 @@ const PostForm: React.FC = () => {
       }
 
       setAiProcessing(true);
-      const reviewNewsId = location.state.reviewNewsId;
 
       try {
         toast.loading("Processing with AI...", {
@@ -219,33 +224,29 @@ const PostForm: React.FC = () => {
           duration: Infinity,
         });
 
-        const approveResponse = await axiosInstance.post(
-          `${APPROVE_URL}/${reviewNewsId}`,
-        );
+        // const approveResponse = await axiosInstance.post(
+        //   `${APPROVE_URL}/${reviewNewsId}`,
+        // );
 
-        const aiData = approveResponse.data?.data || approveResponse.data;
+        // const aiData = approveResponse.data?.data || approveResponse.data;
+        const aiData = location.state?.item;
 
         // Update form with AI-enhanced data
         if (aiData.title) setValue("title", aiData.title);
+        if (aiData.summary) setValue("summary", aiData.summary);
         if (aiData.content) {
-          setValue("summary", aiData.content);
           setValue("content", aiData.content);
         }
-        if (aiData.thumbnail) setValue("imageLink", aiData.thumbnail);
-        if (aiData.url) setValue("source", aiData.url);
-        if (aiData.date_of_news || aiData.dateOfNews) {
-          const dateStr = (aiData.date_of_news || aiData.dateOfNews).split(
-            "T",
-          )[0];
+        if (aiData.imageLink) setValue("imageLink", aiData.imageLink);
+        if (aiData.source) setValue("source", aiData.source);
+        if (aiData.dateOfNews) {
+          const dateStr = aiData.dateOfNews.split("T")[0];
           setValue("dateOfNews", dateStr);
         }
-        if (aiData.publisherName || aiData.publisher_name) {
-          setValue(
-            "publisherName",
-            aiData.publisherName || aiData.publisher_name,
-          );
+        if (aiData.publisherName) {
+          setValue("publisherName", aiData.publisherName);
         }
-        if (aiData.typeOfBit) setValue("typeOfNews", aiData.typeOfBit);
+        if (aiData.category) setValue("typeOfNews", aiData.category);
 
         setAiEnhanced(true);
         toast.success("AI processing complete!", {
@@ -278,7 +279,7 @@ const PostForm: React.FC = () => {
   }, [categoryId, categories]);
 
   useEffect(() => {
-    if (!item) return;
+    if (!item || !isEditMode) return;
 
     // Set categoryId and subCategoryId
     if (item.categoryId) {
@@ -341,20 +342,18 @@ const PostForm: React.FC = () => {
       setValue("tags", item.tags.join(", "));
       setSelectedTags(item.tags);
     }
-  }, [item, setValue]);
+  }, [item, isEditMode, setValue]);
 
   const onSubmit: SubmitHandler<FormData> = async (data) => {
     try {
-      const scoring = parseInt(String(data.scoring), 10);
-      if (isNaN(scoring) || scoring < 1 || scoring > 100) {
-        toast.error("Score must be a whole number from 1 to 100");
-        return;
-      }
-
       const reviewNewsId = location.state?.reviewNewsId;
 
-      // Use selected tags array, fallback to empty array if none selected
-      const tagsArray = selectedTags.length > 0 ? selectedTags : [];
+      // Validate that at least one tag is selected
+      if (selectedTags.length === 0) {
+        toast.error("Please select at least one tag");
+        return;
+      }
+      const tagsArray = selectedTags;
 
       // Validate and format date
       let formattedDate: string;
@@ -376,7 +375,7 @@ const PostForm: React.FC = () => {
         categoryId: Number(data.categoryId),
         subCategoryId: Number(data.subCategoryId),
         typeOfNews: data.typeOfNews,
-        scoring: typeof data.scoring === "number" ? data.scoring : scoring,
+        scoring: data.scoring,
         isPublished: true,
         title: data.title,
         summary: data.summary,
@@ -394,6 +393,11 @@ const PostForm: React.FC = () => {
         data: payload,
       });
 
+      // call approve API when posting approved pending news
+      if (reviewNewsId && !isEditMode) {
+        await axiosInstance.post(`${APPROVE_URL}/${reviewNewsId}`);
+      }
+
       toast.success(isEditMode ? "Updated!" : "Posted!");
 
       // Delete the pending news after successful posting (only if it came from review)
@@ -405,7 +409,7 @@ const PostForm: React.FC = () => {
         }
       }
 
-      if (!isEditMode) reset();
+      if (!isEditMode) handleFormReset();
 
       // Navigate back to the appropriate page based on where the user came from
       if (fromReviewNews) {
@@ -710,7 +714,8 @@ const PostForm: React.FC = () => {
                 )
                 .map((field) => {
                   const isMultiline = field.multiline === true;
-                  const isNumber = field.type === "number";
+                  // const isNumber = field.type === "number";
+                  const isNumber = field.name === "scoring";
 
                   return (
                     <div
@@ -750,9 +755,10 @@ const PostForm: React.FC = () => {
                               }
                             : undefined
                         }
-                        {...register(field.name as keyof FormData, {
-                          valueAsNumber: isNumber,
-                        })}
+                        // {...register(field.name as keyof FormData, {
+                        //   valueAsNumber: isNumber,
+                        // })}
+                        {...register(field.name as keyof FormData)}
                         sx={{
                           "& .MuiOutlinedInput-root": {
                             borderRadius: "12px",

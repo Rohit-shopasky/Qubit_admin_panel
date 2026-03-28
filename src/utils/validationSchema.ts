@@ -30,12 +30,13 @@ export const newsSchema = object({
   tags: string().trim().required("At least one tag is required"),
 
   scoring: number()
-    .transform((_value, originalValue) => {
-      if (originalValue === "" || originalValue == null) return undefined;
-      const num = Number(originalValue);
-      return isNaN(num) ? undefined : num;
+    .transform((value) => {
+      if (value === "" || value == null) return NaN;
+      const num = Number(value);
+      return isNaN(num) ? NaN : num;
     })
     .required("Score is required")
+    .typeError("Score must be a number")
     .min(1, "Score must be 1-100")
     .max(100, "Score must be 1-100")
     .integer("Score must be a whole number"),
